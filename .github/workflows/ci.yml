@@ -87,6 +87,6 @@ jobs:
           wranglerVersion: 4.177.0
           command: deploy
       - name: Check the live site
-        run: scripts/check-site.sh "$URL"
+        run: scripts/check-site.sh "$URL" dist/index.html
         env:
           URL: ${{ steps.deploy.outputs.deployment-url }}

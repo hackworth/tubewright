@@ -67,9 +67,10 @@ const readStep = (data: ArrayBuffer): Promise<Import> =>
       if (e.data.ok) resolve(e.data.result)
       else reject(new Error(e.data.error))
     }
-    worker.onerror = () => {
+    worker.onerror = (e) => {
       worker.terminate()
-      reject(new Error('The file could not be read.'))
+      // No message means the reader itself did not load, which is what happens to a page left open across a release.
+      reject(new Error(e.message ? 'The file could not be read.' : 'Tubewright has been updated since you opened this page. Reload it, then open the file again.'))
     }
     worker.postMessage(data, [data])
   })
