@@ -1,0 +1,133 @@
+import { DEG } from './vec'
+
+/** One measured test bend: what the bender read, and what the tube actually came out at. Degrees. */
+export interface SpringPoint {
+  set: number
+  got: number
+}
+
+/** All lengths are millimetres and all angles degrees. */
+export interface Die {
+  id: string
+  name: string
+  od: number
+  clr: number
+  /** Largest bend the die can make in one go. */
+  maxAngle: number
+  /** Straight the die needs ahead of a bend, to clamp or hook on to. Applies between bends too. */
+  grip: number
+  /** Straight needed behind the last bend for the follow bar or pressure die. */
+  tail: number
+  /** Distance from the start of the bend to where the mark goes, along the tube. Positive is toward the tail. */
+  markOffset: number
+  /**
+   * How much the tube grows, as a percentage of the arc length. A bend that uses 95 mm of tube to make a 100 mm arc has
+   * stretched 5 percent.
+   */
+  stretch: number
+  spring: SpringPoint[]
+  /** True once the numbers have come from a real test bend rather than a guess. */
+  tested: boolean
+  notes?: string
+}
+
+export interface Bender {
+  id: string
+  name: string
+  maxOd: number
+  dies: Die[]
+}
+
+export interface Tooling {
+  benders: Bender[]
+  activeId: string
+}
+
+export const activeBender = (t: Tooling): Bender | undefined => t.benders.find((b) => b.id === t.activeId) ?? t.benders[0]
+
+export const newId = (): string => Math.random().toString(36).slice(2, 10)
+
+const inch = 25.4
+const starter = (od: number, clr: number): Die => ({
+  id: `start-${od}-${clr}`,
+  name: `${od}" × ${clr}" CLR`,
+  od: od * inch,
+  clr: clr * inch,
+  maxAngle: 180,
+  grip: Math.max(2, 1.5 * od) * inch,
+  tail: 3 * od * inch,
+  markOffset: 0,
+  stretch: 0,
+  spring: [],
+  tested: false,
+})
+
+/**
+ * Something to start from, so the app can say something useful straight away. The sizes are common ones. The grip and
+ * tail lengths are estimates, and every die here is marked untested until someone replaces them.
+ */
+export const starterTooling = (): Tooling => ({
+  activeId: 'start',
+  benders: [
+    {
+      id: 'start',
+      name: 'My bender',
+      maxOd: 2 * inch,
+      dies: [starter(1, 3), starter(1.25, 4), starter(1.5, 4.5), starter(1.5, 6), starter(1.75, 4.5), starter(1.75, 6), starter(2, 6)],
+    },
+  ],
+})
+
+/** What to bend to so the tube relaxes to `angle`. Straight lines between the test bends, starting at zero. */
+export function bendTo(die: Die, angle: number): number {
+  const pts = [{ set: 0, got: 0 }, ...die.spring.filter((p) => p.set > 0 && p.got > 0)].sort((a, b) => a.got - b.got)
+  if (pts.length < 2) return angle
+  let i = pts.findIndex((p) => p.got >= angle)
+  if (i < 1) i = pts.length - 1
+  const a = pts[i - 1]!
+  const b = pts[i]!
+  if (b.got - a.got < 1e-9) return angle
+  // Past the last test bend, carry on at the overall ratio. The slope between two close points would exaggerate errors.
+  if (angle > b.got) return (angle * b.set) / b.got
+  return a.set + ((angle - a.got) * (b.set - a.set)) / (b.got - a.got)
+}
+
+/** Length of tube a bend uses up. `angle` in radians. */
+export const arcUsed = (die: { clr: number; stretch: number }, angle: number): number =>
+  die.clr * angle * (1 - die.stretch / 100)
+
+/**
+ * Work out stretch from a test bend: cut a piece to a known length, bend it once, then measure both legs from the ends
+ * to where the outsides of the two straights would meet.
+ *
+ * `legs` are measured along the outside (the back) of the tube, because that is where a square or a straightedge can
+ * reach. The outside corner is r*tan(angle/2) further out than the centerline corner on each leg.
+ */
+export function stretchFromTest(input: {
+  cut: number
+  legA: number
+  legB: number
+  /** Finished angle in degrees. */
+  angle: number
+  od: number
+  clr: number
+}): number | undefined {
+  const a = input.angle * DEG
+  if (!(a > 0.1 && a < 2.9)) return undefined
+  const setback = (input.clr + input.od / 2) * Math.tan(a / 2)
+  const straight = input.legA + input.legB - 2 * setback
+  const used = input.cut - straight
+  const stretch = (1 - used / (input.clr * a)) * 100
+  return Number.isFinite(stretch) ? stretch : undefined
+}
+
+const SAME_OD = 0.3 // mm
+
+export const fits = (die: Die, od: number): boolean => Math.abs(die.od - od) <= SAME_OD
+
+/** The die in the rack that is closest to the radius that was drawn. */
+export function closestDie(bender: Bender | undefined, od: number, clr: number): Die | undefined {
+  return bender?.dies
+    .filter((d) => fits(d, od))
+    .sort((a, b) => Math.abs(a.clr - clr) - Math.abs(b.clr - clr) || Number(b.tested) - Number(a.tested))[0]
+}

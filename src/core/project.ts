@@ -1,0 +1,514 @@
+/** Everything the user can set, and the function that turns it into parts ready to cut. */
+import { type BendPlan, type Check, planBends } from './bending'
+import {
+  copeCut,
+  type Cut,
+  drawnProfile,
+  ENDS,
+  type EndFrame,
+  type EndId,
+  endOf,
+  explains,
+  mergeCuts,
+  miterCut,
+  miterPlane,
+  type Profile,
+  squareCut,
+  STEPS,
+  type WallEdge,
+} from './cope'
+import { type Contact, type Crossing, findContacts, findCrossings, type Member, runsThrough } from './joints'
+import { type Bar, nest, type Piece } from './nest'
+import { pathLength, refit, type Seg, segments, type TubePath } from './path'
+import type { ImportedTube } from './step/import'
+import { activeBender, closestDie, type Die, type Tooling } from './tooling'
+import { angleAbout, DEG, dot, lerp, mul, reject, unit } from './vec'
+
+/** `drawn` uses the notch that was cut in the CAD model. */
+export type EndMode = 'auto' | 'cope' | 'miter' | 'square' | 'drawn'
+type Resolved = Exclude<EndMode, 'auto'>
+
+export interface EndSetting {
+  mode: EndMode
+  /** Tubes to fit to, for `cope` and `miter`. */
+  targets: string[]
+  /** For `square`: length to add past the drawn end. */
+  offset: number
+}
+export interface TubeSetting {
+  /** Leave it out of the cut list. Other tubes are still notched to it, because it is still part of the frame. */
+  skip?: boolean
+  name?: string
+  /** Wall thickness, when the model does not say or the stock differs. */
+  wall?: number
+  /** A die id. Left out, the closest radius in the rack is used. */
+  die?: string
+  a: EndSetting
+  b: EndSetting
+}
+
+export interface Settings {
+  units: 'in' | 'mm'
+  /** Pick inches or millimetres to suit each file, until the user chooses. */
+  autoUnits: boolean
+  /** Show inches as fractions. */
+  fractions: boolean
+  gap: number
+  edge: WallEdge
+  stock: number
+  kerf: number
+  paper: 'letter' | 'a4'
+  /** Paper thickness. A wrap sits this far off the tube, so it has to be drawn slightly long to meet itself. */
+  paperThickness: number
+}
+
+export const defaultSettings = (): Settings => ({
+  units: 'in',
+  autoUnits: true,
+  fractions: false,
+  gap: 0,
+  edge: 'fit',
+  stock: 240 * 25.4,
+  kerf: 3.2,
+  paper: 'letter',
+  paperThickness: 0.1,
+})
+export const defaultEnd = (): EndSetting => ({ mode: 'auto', targets: [], offset: 0 })
+export const defaultTube = (): TubeSetting => ({ a: defaultEnd(), b: defaultEnd() })
+
+/** How to set a hole-saw notcher for an end that sits on a single straight tube. */
+export interface SawSetup {
+  /** Hole saw diameter. */
+  size: number
+  /** Degrees off square. 0 is a T joint. */
+  angle: number
+  /** How far off the tube's centerline the saw's axis passes. */
+  offset: number
+  /** From the long point of the cut back to where the saw's axis crosses the tube. */
+  fromLongPoint: number
+  /** Clock angle of the plane the saw leans in, on the long side. Degrees from the reference line. */
+  clock: number
+}
+
+export interface PartEnd {
+  frame: EndFrame
+  /** What was decided, after `auto` is resolved. */
+  mode: Resolved
+  /** The CAD model has its own notch here. */
+  hasDrawn: boolean
+  contacts: Contact[]
+  targets: string[]
+  /** Tubes that are notched to fit this one at this end. */
+  receives: string[]
+  profile: Profile
+  saw?: SawSetup
+}
+
+export interface Part {
+  id: string
+  name: string
+  skipped: boolean
+  od: number
+  wall: number | null
+  path: TubePath
+  segs: Seg[]
+  die?: Die
+  /** Radius in the drawing, if the die changed it. */
+  drawnClr?: number
+  a: PartEnd
+  b: PartEnd
+  plan: BendPlan
+  checks: Check[]
+  /** Kilograms, as steel. */
+  mass: number
+}
+
+export interface Group {
+  /** Parts that are the same piece of tube, so one bend sheet covers them all. */
+  ids: string[]
+  part: Part
+  /** An earlier group that this one is the left- or right-handed twin of. */
+  mirrorOf?: Part
+}
+
+export interface StockList {
+  od: number
+  wall: number | null
+  bars: Bar[]
+  tooLong: Piece[]
+  total: number
+}
+
+export interface Derived {
+  parts: Map<string, Part>
+  groups: Group[]
+  crossings: Crossing[]
+  stock: StockList[]
+}
+
+// ---- cuts are the slow part, so remember them ------------------------------------------------------------------------
+
+const cuts = new Map<string, Cut>()
+function cachedCut(key: string, make: () => Cut): Cut {
+  const hit = cuts.get(key)
+  if (hit) return hit
+  if (cuts.size > 5000) cuts.clear()
+  const c = make()
+  cuts.set(key, c)
+  return c
+}
+
+interface Work extends Member {
+  setting: TubeSetting
+  tube: ImportedTube
+  wall: number | null
+  die?: Die
+  drawnClr?: number
+  key: string
+}
+
+/** Which of an end's contacts it should be notched to when left on automatic. */
+function autoTargets(w: Work, end: EndId, contacts: Contact[], byId: Map<string, Work>): { mode: Resolved; targets: string[] } {
+  // Somebody has already decided how this joint goes together.
+  if (w.tube.drawn[end]) return { mode: 'drawn', targets: [] }
+  const targets: string[] = []
+  for (const c of contacts) {
+    const o = byId.get(c.target)!
+    if (c.mutual) {
+      const theirs = o.setting[c.mutual]
+      if (theirs.mode === 'miter' && theirs.targets.includes(w.id)) return { mode: 'miter', targets: [o.id] }
+      if (theirs.mode === 'cope' && theirs.targets.includes(w.id)) continue
+      if (theirs.mode === 'drawn' || (theirs.mode === 'auto' && o.tube.drawn[c.mutual])) continue
+      // An end the user has set to something else is not going to be notched to fit, so this one has to be.
+      if (theirs.mode === 'auto' && runsThrough(w, o)) continue
+    }
+    targets.push(o.id)
+  }
+  return { mode: 'cope', targets }
+}
+
+export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSetting>, settings: Settings, tooling: Tooling): Derived {
+  const bender = activeBender(tooling)
+
+  const work: Work[] = []
+  for (const tube of tubes) {
+    const setting = perTube[tube.id] ?? defaultTube()
+    let path = tube.path
+    let die: Die | undefined
+    let drawnClr: number | undefined
+    if (path.bends.length) {
+      const drawn = path.bends[0]!.clr
+      die = bender?.dies.find((d) => d.id === setting.die) ?? closestDie(bender, tube.od, drawn)
+      if (die) {
+        const clr = die.clr
+        const off = path.bends.reduce((m, b) => (Math.abs(b.clr - clr) > Math.abs(m - clr) ? b.clr : m), clr)
+        if (Math.abs(off - clr) > 0.25) drawnClr = off
+        path = refit(path, clr)
+      }
+    }
+    const key = [path.origin, path.dir, path.normal].flat().concat(path.straights, path.bends.flatMap((b) => [b.angle, b.rot, b.clr]))
+    work.push({
+      id: tube.id,
+      path,
+      od: tube.od,
+      wall: setting.wall ?? tube.wall,
+      setting,
+      tube,
+      die,
+      drawnClr,
+      key: `${tube.od},${key.map((n) => n.toFixed(5)).join()}`,
+    })
+  }
+  const byId = new Map(work.map((w) => [w.id, w]))
+  const contacts = findContacts(work)
+  const contactsAt = new Map<string, Contact[]>()
+  for (const c of contacts) {
+    const k = c.id + c.end
+    contactsAt.set(k, [...(contactsAt.get(k) ?? []), c])
+  }
+
+  // Settle what every end does before cutting any of them, because each end needs to know about its neighbours.
+  const plans = new Map<string, { mode: Resolved; targets: string[] }>()
+  for (const w of work)
+    for (const end of ENDS) {
+      const set = w.setting[end]
+      const here = contactsAt.get(w.id + end) ?? []
+      const can = (ids: string[]): string[] => ids.filter((id) => here.some((c) => c.target === id))
+      let plan: { mode: Resolved; targets: string[] }
+      if (set.mode === 'auto') plan = autoTargets(w, end, here, byId)
+      else if (set.mode === 'square' || set.mode === 'drawn') plan = { mode: set.mode, targets: [] }
+      else plan = { mode: set.mode, targets: can(set.targets).slice(0, set.mode === 'miter' ? 1 : undefined) }
+      if (!plan.targets.length && !(plan.mode === 'drawn' && w.tube.drawn[end])) plan.mode = 'square'
+      plans.set(w.id + end, plan)
+    }
+
+  const parts = new Map<string, Part>()
+  for (const w of work) {
+    // A straight tube has no bend to clock from, so put its reference line on the long side of the first notch.
+    if (!w.path.bends.length)
+      for (const end of ENDS) {
+        const p = plans.get(w.id + end)!
+        const c = (contactsAt.get(w.id + end) ?? []).find((x) => x.target === p.targets[0])
+        if (!c) continue
+        const out = end === 'a' ? mul(w.path.dir, -1) : w.path.dir
+        const side = reject(dot(out, c.dir) < -1e-9 ? mul(c.dir, -1) : c.dir, w.path.dir)
+        w.path = { ...w.path, normal: unit(side) }
+        w.key += `/${w.path.normal.map((n) => n.toFixed(5)).join()}`
+        break
+      }
+    const segs = segments(w.path)
+    const checks: Check[] = []
+
+    const makeEnd = (end: EndId): PartEnd => {
+      const frame = endOf(w.path, end, segs)
+      const here = contactsAt.get(w.id + end) ?? []
+      const plan = plans.get(w.id + end)!
+      const set = w.setting[end]
+      const label = end.toUpperCase()
+      const receives = contacts
+        .filter((c) => {
+          const p = plans.get(c.id + c.end)!
+          return c.target === w.id && c.mutual === end && (p.mode === 'drawn' || p.targets.includes(w.id))
+        })
+        .map((c) => c.id)
+      const drawn = w.tube.drawn[end]
+      const base = { frame, contacts: here, receives, hasDrawn: !!drawn }
+
+      if (plan.mode === 'square') {
+        let offset = set.mode === 'square' ? set.offset : 0
+        if (set.mode === 'auto')
+          for (const c of here) {
+            // Running through a corner: carry on far enough to back up the whole of the tube that lands on it.
+            if (!receives.includes(c.target)) continue
+            const sin = Math.sin(c.angle * DEG)
+            const need = c.t + byId.get(c.target)!.od / 2 / sin + (w.od / 2) * (Math.cos(c.angle * DEG) / sin)
+            offset = Math.max(offset, need)
+          }
+        return { ...base, mode: 'square', targets: [], profile: squareCut(offset) }
+      }
+      const single = !w.path.bends.length
+      const cutFor = (id: string, edge: WallEdge, gap: number): Cut => {
+        const o = byId.get(id)!
+        const key = [w.key, end, w.wall, edge, gap, o.key].join('|')
+        return cachedCut(key, () =>
+          copeCut(frame, w.od, w.wall ?? 0, { segs: segments(o.path), r: o.od / 2 + gap }, edge, single),
+        )
+      }
+      const sawFor = (id: string, profile: Profile): SawSetup | undefined => {
+        const c = here.find((x) => x.target === id)!
+        if (c.onBend) return undefined
+        const lean = dot(frame.out, c.dir) < -1e-9 ? mul(c.dir, -1) : c.dir
+        const side = unit(reject(lean, frame.d))
+        return {
+          size: byId.get(id)!.od,
+          angle: 90 - c.angle,
+          offset: c.offset,
+          fromLongPoint: profile.max - c.t,
+          clock: (((angleAbout(frame.u, side, frame.d) / DEG) % 360) + 360) % 360,
+        }
+      }
+
+      if (plan.mode === 'drawn' && drawn) {
+        // The notch was read against the tube's original reference line, which may have moved since.
+        const from = endOf(w.tube.path, end)
+        const shift = angleAbout(from.u, frame.u, frame.d) / DEG
+        const profile = drawnProfile(drawn, settings.edge, shift)
+        // If one tube on its own explains the drawn shape, a hole saw can make it.
+        const outside = drawnProfile(drawn, 'outside', shift)
+        const match = here.find((c) => {
+          const o = byId.get(c.target)!
+          return explains(frame, w.od, { segs: segments(o.path), r: o.od / 2 }, outside, single)
+        })
+        return {
+          ...base,
+          mode: 'drawn',
+          targets: match ? [match.target] : [],
+          profile,
+          saw: match && sawFor(match.target, profile),
+        }
+      }
+
+      const c = here.find((x) => x.target === plan.targets[0])!
+      const other = byId.get(plan.targets[0]!)!
+      if (plan.mode === 'miter') {
+        const oe = endOf(other.path, c.mutual ?? 'a')
+        const back = contactsAt.get(other.id + (c.mutual ?? 'a'))?.find((x) => x.target === w.id)
+        if (c.mutual && back) {
+          if (Math.abs(other.od - w.od) > 0.3)
+            checks.push({ level: 'warn', text: `End ${label} is mitered to a tube of a different size, so the edges will not line up.` })
+          const plane = miterPlane(lerp(c.p, back.p, 0.5), frame.out, oe.out)
+          return { ...base, mode: 'miter', targets: plan.targets, profile: miterCut(frame, w.od / 2, plane) }
+        }
+        checks.push({ level: 'warn', text: `End ${label} cannot be mitered, because the other tube does not end there. It is notched instead.` })
+      }
+
+      const list = plan.targets.map((id) => cutFor(id, settings.edge, settings.gap))
+      const { profile, used } = mergeCuts(list)
+      // On automatic, leave out tubes that turn out not to touch this end at all.
+      const targets = set.mode === 'auto' ? plan.targets.filter((_, i) => used[i]) : plan.targets
+      const mate = byId.get(targets[0]!)!
+      const saw = targets.length === 1 ? sawFor(targets[0]!, profile) : undefined
+      if (profile.swallowed)
+        checks.push({ level: 'fail', text: `End ${label} starts inside ${mate.setting.name ?? mate.tube.name}. Check that joint in the CAD model.` })
+      return { ...base, mode: 'cope', targets, profile, saw }
+    }
+    const a = makeEnd('a')
+    const b = makeEnd('b')
+
+    for (const [end, e] of [
+      ['A', a],
+      ['B', b],
+    ] as const)
+      if (w.path.bends.length && e.mode !== 'square' && -e.profile.min > Math.max(0, e.frame.straight) + 0.05)
+        checks.push({
+          level: 'warn',
+          text: `The notch at end ${end} runs {0} into the bend, so a flat template will not sit right there.`,
+          lengths: [-e.profile.min - Math.max(0, e.frame.straight)],
+        })
+
+    const plan = planBends({
+      path: w.path,
+      od: w.od,
+      wall: w.wall,
+      longA: a.profile.max,
+      longB: b.profile.max,
+      die: w.die,
+      bender,
+    })
+    checks.unshift(...plan.checks)
+    if (w.wall === null)
+      checks.push({ level: 'warn', text: 'Drawn as a solid bar. Set the wall thickness so the notches and weight come out right.' })
+    if (w.tube.deviation > 0.5)
+      checks.push({
+        level: w.tube.deviation > 5 ? 'warn' : 'info',
+        text: 'Drawn as a freeform curve. Replaced with round bends that stray up to {0} from the drawing.',
+        lengths: [w.tube.deviation],
+      })
+    if (w.drawnClr !== undefined && w.die)
+      checks.push({
+        level: 'info',
+        text: 'Drawn at {0} CLR, worked out for your {1} die. The ends and corner points have not moved.',
+        lengths: [w.drawnClr, w.die.clr],
+      })
+    if (w.die && !w.die.tested)
+      checks.push({ level: 'info', text: `The numbers for ${w.die.name} have not been checked with a test bend.` })
+
+    const area = w.wall ? Math.PI * w.wall * (w.od - w.wall) : (Math.PI * w.od * w.od) / 4
+    parts.set(w.id, {
+      id: w.id,
+      name: w.setting.name ?? w.tube.name,
+      skipped: !!w.setting.skip,
+      od: w.od,
+      wall: w.wall,
+      path: w.path,
+      segs,
+      die: w.die,
+      drawnClr: w.drawnClr,
+      a,
+      b,
+      plan,
+      checks,
+      mass: area * (pathLength(w.path) + a.profile.max + b.profile.max) * 7.85e-6,
+    })
+  }
+
+  const crossings = findCrossings(work, contacts)
+  for (const x of crossings) {
+    const [p, q] = [parts.get(x.a)!, parts.get(x.b)!]
+    p.checks.push({ level: 'warn', text: `Passes through ${q.name}. Split one of them in CAD to notch this joint.` })
+    q.checks.push({ level: 'warn', text: `Passes through ${p.name}. Split one of them in CAD to notch this joint.` })
+  }
+
+  const groups: Group[] = []
+  const making = [...parts.values()].filter((p) => !p.skipped)
+  for (const p of making) {
+    const g = groups.find((x) => samePart(x.part, p))
+    if (g) g.ids.push(p.id)
+    else groups.push({ ids: [p.id], part: p, mirrorOf: groups.find((x) => samePart(x.part, p, true))?.part })
+  }
+
+  const stock = new Map<string, { od: number; wall: number | null; pieces: Piece[] }>()
+  for (const p of making) {
+    const k = `${p.od.toFixed(1)}|${p.wall?.toFixed(2)}`
+    let s = stock.get(k)
+    if (!s) stock.set(k, (s = { od: p.od, wall: p.wall, pieces: [] }))
+    s.pieces.push({ label: p.name, length: p.plan.cut })
+  }
+  return {
+    parts,
+    groups,
+    crossings,
+    stock: [...stock.values()]
+      .sort((x, y) => y.od - x.od || (y.wall ?? 0) - (x.wall ?? 0))
+      .map((s) => ({
+        od: s.od,
+        wall: s.wall,
+        ...nest(s.pieces, settings.stock, settings.kerf),
+        total: s.pieces.reduce((n, p) => n + p.length, 0),
+      })),
+  }
+}
+
+/** Whether a set of tubes looks like it was designed in inches: most outside diameters land on a 1/16. */
+export function looksImperial(tubes: ImportedTube[]): boolean {
+  const near = (step: number): number => tubes.filter((t) => Math.abs(t.od - Math.round(t.od / step) * step) < 0.03).length
+  return near(25.4 / 16) >= near(0.5)
+}
+
+// ---- identical parts -------------------------------------------------------------------------------------------------
+
+const SAME = 0.25 // mm
+const SAME_ANGLE = 0.1 * DEG
+
+/** One end's cut measured from its own long point, read in the direction that `flip` asks for. */
+const sampler =
+  (p: Profile, flip: boolean) =>
+  (i: number): number =>
+    p.t[(((flip ? -i : i) % STEPS) + STEPS) % STEPS]! - p.max
+
+/**
+ * Whether two parts are the same piece of tube, allowing for one being drawn from the other end. With `mirror`, whether
+ * one is the mirror image of the other.
+ */
+export function samePart(p: Part, q: Part, mirror = false): boolean {
+  if (Math.abs(p.od - q.od) > 0.05 || Math.abs((p.wall ?? 0) - (q.wall ?? 0)) > 0.05 || p.die?.id !== q.die?.id) return false
+  if (p.path.bends.length !== q.path.bends.length) return false
+  return same(p, q, false, mirror) || same(p, q, true, mirror)
+}
+
+function same(p: Part, q: Part, reversed: boolean, mirror: boolean): boolean {
+  const n = p.path.bends.length
+  const straights = (x: Part): number[] => {
+    const s = [...x.path.straights]
+    s[0]! += x.a.profile.max
+    s[n]! += x.b.profile.max
+    return s
+  }
+  const ps = straights(p)
+  const qs = reversed ? straights(q).reverse() : straights(q)
+  if (ps.some((s, i) => Math.abs(s - qs[i]!) > SAME)) return false
+  const pb = p.path.bends
+  const qb = reversed ? [...q.path.bends].reverse() : q.path.bends
+  const turn = (i: number): number => (reversed ? q.path.bends[n - i]!.rot : q.path.bends[i]!.rot)
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(pb[i]!.angle - qb[i]!.angle) > SAME_ANGLE) return false
+    const d = i ? pb[i]!.rot - (mirror ? -turn(i) : turn(i)) : 0
+    if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > SAME_ANGLE) return false
+  }
+  // Seen from the other end, clock angles run the other way and count from what was the last bend. A mirror flips them too.
+  const flip = reversed !== mirror
+  const total = q.path.bends.reduce((s, b) => s + b.rot, 0) / DEG
+  const pa = sampler(p.a.profile, false)
+  const pbEnd = sampler(p.b.profile, false)
+  const qa = sampler(reversed ? q.b.profile : q.a.profile, flip)
+  const qbEnd = sampler(reversed ? q.a.profile : q.b.profile, flip)
+  const matches = (shift: number): boolean => {
+    for (let i = 0; i < STEPS; i += 10) {
+      if (Math.abs(pa(i) - qa(i + shift)) > SAME * 2 || Math.abs(pbEnd(i) - qbEnd(i + shift)) > SAME * 2) return false
+    }
+    return true
+  }
+  if (n) return matches(reversed ? Math.round(mirror ? total : -total) : 0)
+  for (let s = 0; s < STEPS; s++) if (matches(s)) return true
+  return false
+}

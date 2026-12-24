@@ -1,0 +1,180 @@
+import { bendClocks, type TubePath } from './path'
+import { arcUsed, type Bender, bendTo, type Die } from './tooling'
+import { DEG } from './vec'
+
+export type Level = 'fail' | 'warn' | 'info'
+export interface Check {
+  level: Level
+  text: string
+  /** Lengths mentioned in the text, in mm, filled in where it says {0}, {1}, so the units can follow the display. */
+  lengths?: number[]
+}
+
+export interface BendStep {
+  /** From the end the stock is measured from to the start of the bend. */
+  start: number
+  /** Where to put the mark, once the die's mark offset is included. */
+  mark: number
+  /** Turn from the previous bend, degrees. Positive is clockwise looking down the tube from the measuring end. */
+  rotate: number
+  /** Total turn from the first bend, 0 to 360. */
+  clock: number
+  /** Finished angle, degrees. */
+  angle: number
+  /** What to bend to, allowing for springback. */
+  bendTo: number
+}
+
+export interface BendPlan {
+  /** Measure from end B instead of end A. */
+  fromB: boolean
+  /** Finished length along the tube, long point to long point. */
+  finished: number
+  /** Extra length at the measuring end and at the far end, cut off after bending. */
+  extraStart: number
+  extraTail: number
+  /** What to cut from stock. */
+  cut: number
+  steps: BendStep[]
+  checks: Check[]
+}
+
+export interface PlanInput {
+  /** Already refitted to the die's radius. */
+  path: TubePath
+  od: number
+  wall: number | null
+  /** How far the long point of each end's cut runs past the drawn end. */
+  longA: number
+  longB: number
+  die: Die | undefined
+  bender: Bender | undefined
+}
+
+/**
+ * Tubes near this limit tend to need a mandrel. It is (OD / wall) / (CLR / OD), and 5.7 is where the no-mandrel wall
+ * limits that Rogue Fabrication publishes for 1.75 inch carbon steel fall, at both 4.5 and 6 inch CLR.
+ */
+const KINK_LIMIT = 5.7
+
+function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
+  const { path, die, longA, longB } = input
+  const straights = fromB ? [...path.straights].reverse() : [...path.straights]
+  const bends = fromB ? [...path.bends].reverse() : path.bends
+  const n = bends.length
+  // Turning the tube round flips neither the size nor the sign of the turn between two bends.
+  const turns = fromB ? [0, ...path.bends.slice(1).map((b) => b.rot).reverse()] : path.bends.map((b) => b.rot)
+  straights[0]! += fromB ? longB : longA
+  straights[n]! += fromB ? longA : longB
+
+  const checks: Check[] = []
+  const use = { clr: die?.clr ?? 0, stretch: die?.stretch ?? 0 }
+  const arc = bends.map((b) => arcUsed({ clr: die ? use.clr : b.clr, stretch: use.stretch }, b.angle))
+  const finished = straights.reduce((a, b) => a + b, 0) + arc.reduce((a, b) => a + b, 0)
+
+  let extraStart = 0
+  let extraTail = 0
+  if (n && die) {
+    extraStart = Math.max(0, die.grip - straights[0]!)
+    extraTail = Math.max(0, die.tail - straights[n]!)
+    if (extraStart > 0.05)
+      checks.push({
+        level: 'warn',
+        text: `Too short to clamp at end ${fromB ? 'B' : 'A'}. The cut length includes {0} extra to trim off after bending.`,
+        lengths: [extraStart],
+      })
+    if (extraTail > 0.05)
+      checks.push({
+        level: 'warn',
+        text: `Too short for the follow bar at end ${fromB ? 'A' : 'B'}. The cut length includes {0} extra to trim off after bending.`,
+        lengths: [extraTail],
+      })
+  }
+
+  let clock = 0
+  let pos = extraStart
+  const steps = bends.map((b, i): BendStep => {
+    pos += straights[i]!
+    clock += turns[i]!
+    const angle = b.angle / DEG
+    const step: BendStep = {
+      start: pos,
+      mark: pos + (die?.markOffset ?? 0),
+      rotate: turns[i]! / DEG,
+      clock: (((clock / DEG) % 360) + 360) % 360,
+      angle,
+      bendTo: die ? bendTo(die, angle) : angle,
+    }
+    pos += arc[i]!
+    return step
+  })
+  return { fromB, finished, extraStart, extraTail, cut: finished + extraStart + extraTail, steps, checks }
+}
+
+/** Marks, angles and rotations for a tube, plus everything about it that this bender and die cannot do. */
+export function planBends(input: PlanInput): BendPlan {
+  const { path, od, wall, die, bender } = input
+  const a = planOneWay(input, false)
+  if (!path.bends.length) return a
+  const b = planOneWay(input, true)
+  // Start from whichever end wastes less tube.
+  const plan = b.extraStart + b.extraTail < a.extraStart + a.extraTail - 0.05 ? b : a
+  const { checks } = plan
+
+  if (bender && od > bender.maxOd + 0.3)
+    checks.push({ level: 'fail', text: `Too big for ${bender.name}, which takes up to {0}.`, lengths: [bender.maxOd] })
+  if (!die) {
+    checks.push({ level: 'fail', text: 'No die in the rack fits {0} tube.', lengths: [od] })
+    return plan
+  }
+  path.bends.forEach((bend, i) => {
+    const deg = bend.angle / DEG
+    if (deg > die.maxAngle + 0.05)
+      checks.push({ level: 'fail', text: `Bend ${i + 1} is ${deg.toFixed(1)}°. This die stops at ${die.maxAngle}°.` })
+    else {
+      const need = bendTo(die, deg)
+      if (need > die.maxAngle + 0.05)
+        checks.push({
+          level: 'warn',
+          text: `Bend ${i + 1} needs ${need.toFixed(1)}° to allow for springback. This die stops at ${die.maxAngle}°.`,
+        })
+    }
+  })
+  path.straights.forEach((s, i) => {
+    if (i === 0 || i === path.straights.length - 1) {
+      if (s < -0.05)
+        checks.push({
+          level: 'fail',
+          text: `A {0} radius does not fit: ${i ? 'the last' : 'the first'} bend runs {1} past the end of the tube.`,
+          lengths: [die.clr, -s],
+        })
+      return
+    }
+    if (s < -0.05)
+      checks.push({
+        level: 'fail',
+        text: `A {0} radius does not fit: bends ${i} and ${i + 1} overlap by {1}.`,
+        lengths: [die.clr, -s],
+      })
+    else if (s < die.grip - 0.05)
+      checks.push({
+        level: 'fail',
+        text: `Only {0} between bends ${i} and ${i + 1}. This die needs {1} to clamp.`,
+        lengths: [Math.max(0, s), die.grip],
+      })
+  })
+  if (wall && od / wall / (die.clr / od) > KINK_LIMIT)
+    checks.push({
+      level: 'warn',
+      text: 'Thin wall for this radius ({0} wall at {1} CLR). It may kink without a mandrel, so try a test piece.',
+      lengths: [wall, die.clr],
+    })
+  return plan
+}
+
+/** Where the notch at each end sits relative to the plane of the nearest bend, degrees from the reference line. */
+export function nearestBendClock(path: TubePath, end: 'a' | 'b'): number | undefined {
+  const c = bendClocks(path)
+  const v = end === 'a' ? c[0] : c[c.length - 1]
+  return v === undefined ? undefined : (((v / DEG) % 360) + 360) % 360
+}

@@ -1,0 +1,479 @@
+import { nearestBendClock } from '../core/bending'
+import { ENDS, type EndId } from '../core/cope'
+import { checkText, degrees, length, section, size, type Units, weight } from '../core/format'
+import { at, nodes } from '../core/path'
+import type { Derived, Group, Part, Settings } from '../core/project'
+import { add, cross, dot, mul, sub, unit, type V3 } from '../core/vec'
+import { fitText, type Page, Pen, type Pt, wrap } from './drawing'
+import { wrapAcross, wrapCurve } from './flat'
+
+const PAPER = { letter: [215.9, 279.4], a4: [210, 297] } as const
+const MARGIN = 12
+
+export interface Ctx {
+  project: string
+  settings: Settings
+  derived: Derived
+}
+
+const nameOf = (c: Ctx, id: string): string => c.derived.parts.get(id)?.name ?? 'a skipped tube'
+const list = (names: string[]): string =>
+  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+
+/** What to do at one end, as sentences. */
+export function describeEnd(c: Ctx, part: Part, end: EndId): string[] {
+  const e = part[end]
+  const u = c.settings
+  const out: string[] = []
+  const spare = (end === 'a') === !part.plan.fromB ? part.plan.extraStart : part.plan.extraTail
+  if (e.mode === 'square') {
+    out.push(
+      e.receives.length ? `Cut square. Runs through, and ${list(e.receives.map((id) => nameOf(c, id)))} lands on it.` : 'Cut square.',
+    )
+  } else if (e.mode === 'miter') out.push(`Miter to ${nameOf(c, e.targets[0]!)}. Use the wrap template.`)
+  else if (e.mode === 'drawn')
+    out.push(e.targets.length ? `Notch to ${nameOf(c, e.targets[0]!)}, as drawn in CAD.` : 'Notch as drawn in CAD. Use the wrap template.')
+  else out.push(`Notch to ${list(e.targets.map((id) => nameOf(c, id)))}.${e.saw ? '' : ' Use the wrap template.'}`)
+  if (e.saw) {
+    const s = e.saw
+    const off = s.offset > 0.25 ? `, ${length(s.offset, u)} off center` : ''
+    out.push(
+      `Hole saw: ${size(s.size, u)}, set ${degrees(Math.abs(s.angle) < 0.05 ? 0 : s.angle)} off square${off}. Its axis crosses the tube ${length(Math.abs(s.fromLongPoint), u)} ${s.fromLongPoint < 0 ? 'past' : 'back from'} the long point${Math.abs(s.angle) < 0.05 ? `, in line with ${degrees(s.clock, 0)}` : `, leaning toward ${degrees(s.clock, 0)}`}.`,
+    )
+  }
+  if (spare > 0.05) out.push(`Trim ${length(spare, u)} off this end after bending, then ${e.mode === 'square' ? 'square it up' : 'notch it'}.`)
+  return out
+}
+
+// ---- small picture of the part ---------------------------------------------------------------------------------------
+
+/** Pick a view that shows the most of the tube: square on to a flat part, turned a little for one bent in 3D. */
+function view(part: Part): { x: V3; y: V3 } {
+  const pts = nodes(part.path)
+  const c = mul(pts.reduce((a, b) => add(a, b), [0, 0, 0] as V3), 1 / pts.length)
+  const spread = (axis: V3): number => pts.reduce((n, p) => n + dot(sub(p, c), axis) ** 2, 0)
+  // Look down the direction the points vary least in. A coarse search is plenty for a picture.
+  let look: V3 = [0, 0, 1]
+  let least = Infinity
+  for (let i = 0; i <= 36; i++)
+    for (let j = 0; j < 72; j++) {
+      const a = (i / 36) * (Math.PI / 2)
+      const b = (j / 72) * 2 * Math.PI
+      const axis: V3 = [Math.sin(a) * Math.cos(b), Math.sin(a) * Math.sin(b), Math.cos(a)]
+      const s = spread(axis)
+      if (s < least - 1e-6) [least, look] = [s, axis]
+    }
+  const flat = Math.sqrt(least / pts.length) < part.od * 0.5
+  let x = unit(sub(pts[pts.length - 1]!, pts[0]!))
+  x = unit(sub(x, mul(look, dot(x, look))))
+  let y = cross(look, x)
+  if (!flat) {
+    // Tilt, so bends toward and away from the viewer show up.
+    look = unit(add(look, add(mul(x, 0.45), mul(y, 0.35))))
+    x = unit(sub(x, mul(look, dot(x, look))))
+    y = cross(look, x)
+  }
+  // Keep up as up, turning the view rather than flipping it so the part is never shown mirrored.
+  return y[2] < -1e-6 ? { x: mul(x, -1), y: mul(y, -1) } : { x, y }
+}
+
+function picture(pen: Pen, part: Part, x: number, y: number, w: number, h: number): void {
+  const v = view(part)
+  const line: V3[] = []
+  for (const s of part.segs) {
+    const n = s.kind === 'line' ? 1 : 24
+    for (let i = line.length ? 1 : 0; i <= n; i++) line.push(at(s, (s.len * i) / n).p)
+  }
+  const flat = line.map((p) => [dot(p, v.x), -dot(p, v.y)] as const)
+  const xs = flat.map((p) => p[0])
+  const ys = flat.map((p) => p[1])
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const pad = 14
+  const k = Math.min((w - pad * 2) / Math.max(1, x1 - x0 + part.od), (h - pad * 2) / Math.max(1, y1 - y0 + part.od))
+  const map = (p: Pt): Pt => [x + w / 2 + (p[0] - (x0 + x1) / 2) * k, y + h / 2 + (p[1] - (y0 + y1) / 2) * k]
+  const pts = flat.map(map)
+  const thick = Math.max(1.6, part.od * k)
+  // A dark stroke with a lighter one on top reads as a tube with edges.
+  pen.poly(pts, { width: thick, gray: 0.25 })
+  pen.poly(pts, { width: thick - 0.7, gray: 0.9 })
+  pen.poly(pts, { width: 0.15, gray: 0.4, dash: [4, 1, 1, 1] })
+  const label = (p: Pt, away: Pt, text: string): void => {
+    const d = [p[0] - away[0], p[1] - away[1]]
+    const l = Math.hypot(d[0]!, d[1]!) || 1
+    const r = thick / 2 + 5
+    pen.text(p[0] + (d[0]! / l) * r, p[1] + (d[1]! / l) * r + 1.3, text, 4, { bold: true, align: 'center' })
+  }
+  label(pts[0]!, pts[1]!, 'A')
+  label(pts[pts.length - 1]!, pts[pts.length - 2]!, 'B')
+  // Bend numbers go on the outside of each corner.
+  const corners = nodes(part.path).map((p) => map([dot(p, v.x), -dot(p, v.y)]))
+  for (let i = 1; i < corners.length - 1; i++) {
+    const [before, here, after] = [corners[i - 1]!, corners[i]!, corners[i + 1]!]
+    const toward = (p: Pt): Pt => {
+      const l = Math.hypot(p[0] - here[0], p[1] - here[1]) || 1
+      return [(p[0] - here[0]) / l, (p[1] - here[1]) / l]
+    }
+    const [p, q] = [toward(before), toward(after)]
+    label(here, [here[0] + p[0] + q[0], here[1] + p[1] + q[1]], `${part.plan.fromB ? part.plan.steps.length - i + 1 : i}`)
+  }
+}
+
+// ---- bend sheet ------------------------------------------------------------------------------------------------------
+
+const header = (pen: Pen, width: number, title: string, right: string, project: string): void => {
+  pen.text(MARGIN, 19, fitText(title, 7, width - 2 * MARGIN - 50), 7, { bold: true })
+  pen.text(width - MARGIN, 15, right, 3.2, { align: 'right', gray: 0.35 })
+  pen.text(width - MARGIN, 19.5, fitText(project, 3.2, 70), 3.2, { align: 'right', gray: 0.35 })
+  pen.line(MARGIN, 23, width - MARGIN, 23, { width: 0.6 })
+}
+
+function bendSheet(c: Ctx, group: Group): Page {
+  const { part } = group
+  const u: Units = c.settings
+  const [width, height] = PAPER[c.settings.paper]
+  const pen = new Pen()
+  const inner = width - 2 * MARGIN
+  const others = group.ids.slice(1).map((id) => nameOf(c, id))
+  header(pen, width, part.name, `Make ${group.ids.length}`, c.project)
+
+  let y = 30
+  const facts: [string, string][] = [
+    ['Tube', section(part.od, part.wall, u)],
+    ['Cut length', length(part.plan.cut, u)],
+    ...(part.plan.steps.length
+      ? ([
+          ['Die', part.die ? part.die.name : 'None fits'],
+          ['Finished length', length(part.plan.finished, u)],
+        ] as [string, string][])
+      : []),
+    ['Weight (steel)', weight(part.mass, u)],
+  ]
+  facts.forEach(([k, v], i) => {
+    const x = MARGIN + (inner / facts.length) * i
+    pen.text(x, y, k, 2.8, { gray: 0.4 })
+    pen.text(x, y + 5.5, fitText(v, 4.2, inner / facts.length - 2), 4.2, { bold: true })
+  })
+  y += 10
+  if (others.length) {
+    for (const l of wrap(`Also: ${others.join(', ')}`, 3.2, inner)) pen.text(MARGIN, (y += 4.4), l, 3.2)
+    y += 2
+  }
+  if (group.mirrorOf) {
+    pen.text(MARGIN, (y += 4.4), `Mirror image of ${group.mirrorOf.name}.`, 3.2, { bold: true })
+    y += 2
+  }
+
+  const picH = part.plan.steps.length ? 78 : 40
+  picture(pen, part, MARGIN, y, inner, picH)
+  y += picH + 4
+
+  if (part.plan.steps.length) {
+    const from = part.plan.fromB ? 'B' : 'A'
+    const { cut, steps } = part.plan
+    // The straight stock with every mark on it.
+    const X = (mm: number): number => MARGIN + (inner * mm) / cut
+    pen.rect(MARGIN, y, inner, 6, { width: 0.35, fill: 0.95 })
+    pen.text(MARGIN + 1.5, y + 4.3, from, 3.6, { bold: true })
+    pen.text(width - MARGIN - 1.5, y + 4.3, from === 'A' ? 'B' : 'A', 3.6, { bold: true, align: 'right' })
+    let lastX = -Infinity
+    let row = 0
+    for (const [i, s] of steps.entries()) {
+      const x = X(Math.min(cut, Math.max(0, s.mark)))
+      row = x - lastX < 20 ? (row + 1) % 3 : 0
+      lastX = x
+      pen.line(x, y - 2, x, y + 8 + row * 4, { width: 0.5 })
+      pen.text(x, y - 3, `${i + 1}`, 3.6, { bold: true, align: 'center' })
+      const align = x > width - MARGIN - 12 ? 'right' : x < MARGIN + 12 ? 'left' : 'center'
+      pen.text(x, y + 12 + row * 4, length(s.mark, u), 3.2, { align })
+    }
+    y += 28
+
+    pen.text(MARGIN, y, `Measure every mark from end ${from}. Load the tube with end ${from} forward.`, 3.4, { bold: true })
+    y += 4
+    const cols = [0, 0.09, 0.29, 0.5, 0.7, 0.87].map((f) => MARGIN + inner * f)
+    const head = ['Bend', 'Mark at', 'Turn tube', 'Around the tube', 'Bend to', 'Finished']
+    head.forEach((h, i) => pen.text(cols[i]!, y + 4, h, 2.9, { gray: 0.4 }))
+    y += 6
+    pen.line(MARGIN, y, width - MARGIN, y, { width: 0.3 })
+    steps.forEach((s, i) => {
+      y += 7
+      const turned = Math.abs(s.rotate) < 0.05
+      const cells = [
+        `${i + 1}`,
+        length(s.mark, u),
+        turned ? (i ? 'No turn' : 'Start') : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'clockwise' : 'counter-cw'}`,
+        turned ? '-' : length((Math.PI * part.od * Math.abs(s.rotate)) / 360, u),
+        degrees(s.bendTo),
+        degrees(s.angle),
+      ]
+      cells.forEach((t, k) => pen.text(cols[k]!, y, t, k === 4 || k === 1 ? 4 : 3.6, { bold: k === 0 || k === 1 || k === 4 }))
+      pen.line(MARGIN, y + 2.2, width - MARGIN, y + 2.2, { width: 0.12, gray: 0.6 })
+    })
+    y += 7
+    for (const l of wrap(
+      `Turns are from the bend before, looking down the tube from end ${from}. "Around the tube" is the same turn measured on the outside with a tape. Scribe the reference line along the inside of the first bend from end A before you start: both notches are clocked from it.`,
+      2.9,
+      inner,
+    ))
+      pen.text(MARGIN, (y += 3.8), l, 2.9, { gray: 0.3 })
+    y += 5
+  }
+
+  for (const end of ENDS) {
+    pen.text(MARGIN, (y += 5), `End ${end.toUpperCase()}`, 3.8, { bold: true })
+    for (const s of describeEnd(c, part, end)) for (const l of wrap(s, 3.3, inner - 16)) {
+      pen.text(MARGIN + 16, y, l, 3.3)
+      y += 4.3
+    }
+  }
+
+  const notes = part.checks.filter((k) => k.level !== 'info')
+  if (notes.length) {
+    y += 4
+    pen.text(MARGIN, (y += 2), 'Check before cutting', 3.8, { bold: true })
+    for (const k of notes)
+      for (const [i, l] of wrap(checkText(k, u), 3.3, inner - 5).entries()) {
+        if (y > height - MARGIN) break
+        y += 4.4
+        if (!i) pen.rect(MARGIN, y - 2.3, 2.4, 2.4, { width: 0.25 })
+        pen.text(MARGIN + 5, y, l, 3.3)
+      }
+  }
+  return { title: part.name, width, height, items: pen.items }
+}
+
+// ---- wrap templates --------------------------------------------------------------------------------------------------
+
+interface Piece {
+  label: string
+  width: number
+  height: number
+  draw: (pen: Pen, x: number, y: number) => void
+}
+
+const TAB = 9
+const SKIRT = 26 // how far the template carries on below the deepest part of the cut
+
+function wrapPieces(c: Ctx, group: Group, end: EndId, maxWidth: number): Piece[] {
+  const { part } = group
+  const e = part[end]
+  if (e.mode === 'square') return []
+  const u = c.settings
+  // Paper wraps at its own mid-thickness, not at the surface of the tube.
+  const curve = wrapCurve(part, end, (part.od + u.paperThickness) / 2)
+  const around = curve[curve.length - 1]![0]
+  const depth = e.profile.max - e.profile.min
+  const h = depth + SKIRT
+  const label = `${part.name}, end ${end.toUpperCase()}`
+  const inside = nearestBendClock(part.path, end)
+  const full = around + TAB
+  const strips = full <= maxWidth ? 1 : Math.ceil((around + TAB) / (maxWidth - TAB))
+  const step = strips === 1 ? full : (around + TAB) / strips
+
+  return Array.from({ length: strips }, (_, k): Piece => {
+    const u0 = k * step
+    const u1 = Math.min(around, u0 + step)
+    const last = k === strips - 1
+    const w = (last ? u1 - u0 : step) + TAB
+    return {
+      label,
+      width: w,
+      height: h + 8,
+      draw(pen, x, y0) {
+        const y = y0 + 6
+        const X = (a: number): number => x + a - u0
+        // Interpolate where a strip starts and stops part-way between samples.
+        const on = (a: number): number => {
+          const i = Math.min(curve.length - 2, Math.max(0, Math.floor((a / around) * (curve.length - 1))))
+          const [p, q] = [curve[i]!, curve[i + 1]!]
+          return p[1] + ((q[1] - p[1]) * (a - p[0])) / (q[0] - p[0])
+        }
+        const cut: Pt[] = [
+          [X(u0), y - on(u0)],
+          ...curve.filter((p) => p[0] > u0 && p[0] < u1).map((p): Pt => [X(p[0]), y - p[1]]),
+          [X(u1), y - on(u1)],
+        ]
+        pen.poly([[X(u0), y], ...cut, [X(u1), y]], { closed: true, width: 0, fill: 0.88 })
+        pen.line(X(u0), y, X(u1), y, { width: 0.2, dash: [2, 1.5] })
+        pen.text(X(u0) + 1, y - 1.2, `${strips > 1 ? `Strip ${k + 1} of ${strips}. ` : ''}Long point of the cut. Gray comes off.`, 2.5, { gray: 0.35 })
+
+        const base = y + h
+        for (const q of [0, 90, 180, 270, 360]) {
+          const a = around * (q === 360 ? 1 : q === 0 ? 0 : wrapAcross(end, q))
+          if (a < u0 - 1e-6 || a > u1 + 1e-6) continue
+          const ref = q % 360 === 0
+          pen.line(X(a), y - on(a), X(a), base, ref ? { width: 0.6 } : { width: 0.15, gray: 0.45 })
+          if (!ref) pen.text(X(a) + 0.8, base - 1.5, `${q}°`, 2.5, { gray: 0.35 })
+        }
+        if (inside !== undefined && inside > 0.5 && inside < 359.5) {
+          const a = around * wrapAcross(end, inside)
+          if (a >= u0 && a <= u1) {
+            pen.line(X(a), base - SKIRT + 5, X(a), base, { width: 0.35, dash: [3, 1, 0.6, 1] })
+            pen.text(X(a) - 0.8, base - 5.5, 'inside of last bend', 2.3, { turn: -90, gray: 0.25 })
+          }
+        }
+        pen.poly(cut, { width: 0.45 })
+        pen.line(X(u0), base, X(u1), base, { width: 0.3 })
+        if (k) pen.line(X(u0), y - on(u0), X(u0), base, { width: 0.3 })
+        // Overlap for tape.
+        const tx = X(u1)
+        pen.poly([[tx, y - on(u1)], [tx + TAB, y - on(u1) + 2], [tx + TAB, base - 2], [tx, base]], { width: 0.15, gray: 0.5, dash: [1, 1] })
+        pen.text(tx + TAB / 2 + 1, base - 3, last ? 'tape under' : `join strip ${k + 2}`, 2.3, { turn: -90, gray: 0.45 })
+
+        // Keep the notes clear of the bend line.
+        const left = X(u0) + 2 + (inside !== undefined && inside > 0.5 && wrapAcross(end, inside) < 0.5 && strips === 1 ? around / 2 : 0)
+        const tw = Math.min(56, (strips === 1 ? around / 2 : u1 - u0) - 5)
+        const lines: [string, boolean][] = [
+          [fitText(label, 3, tw), true],
+          [group.ids.length > 1 ? `Use on ${group.ids.length} parts` : '', false],
+          ['Reference line on both edges', false],
+          [`Bottom edge to long point: ${length(h, u)}`, false],
+        ]
+        const visible = lines.filter((l) => l[0])
+        const wide = Math.min(tw, Math.max(...visible.map(([t, bold]) => t.length * (bold ? 1.65 : 1.25))) + 1)
+        pen.rect(left, base - 20.5, wide, visible.length * 3.8 + 1, { width: 0, fill: 1 })
+        visible.forEach(([t, bold], i) => pen.text(left + 0.5, base - 17 + i * 3.8, t, bold ? 3 : 2.5, { bold }))
+      },
+    }
+  })
+}
+
+function scaleBar(pen: Pen, height: number): void {
+  const y = height - 9
+  pen.line(MARGIN, y, MARGIN + 100, y, { width: 0.3 })
+  for (let i = 0; i <= 10; i++) pen.line(MARGIN + i * 10, y, MARGIN + i * 10, y - (i % 5 ? 1.5 : 3), { width: 0.25 })
+  pen.text(MARGIN + 103, y, '100 mm. Measure it. If it is off, print again at 100% scale.', 2.6, { gray: 0.2 })
+}
+
+function templatePages(c: Ctx, groups: Group[]): Page[] {
+  const [pw, ph] = PAPER[c.settings.paper]
+  const pages: Page[] = []
+  const portrait: Piece[] = []
+  const landscape: Piece[] = []
+  for (const g of groups)
+    for (const end of ENDS) {
+      const full = Math.PI * (g.part.od + c.settings.paperThickness) + TAB
+      if (full <= pw - 2 * MARGIN) portrait.push(...wrapPieces(c, g, end, pw - 2 * MARGIN))
+      else landscape.push(...wrapPieces(c, g, end, ph - 2 * MARGIN))
+    }
+  const lay = (pieces: Piece[], width: number, height: number): void => {
+    let pen: Pen | undefined
+    let y = 0
+    let x = MARGIN
+    let rowH = 0
+    const open = (): Pen => {
+      const p = new Pen()
+      p.text(MARGIN, 10, `Notch templates, true size: ${fitText(c.project, 3.2, 90)}`, 3.2, { gray: 0.35 })
+      scaleBar(p, height)
+      pages.push({ title: 'Notch templates', width, height, items: p.items })
+      y = 14
+      x = MARGIN
+      rowH = 0
+      return p
+    }
+    for (const p of pieces) {
+      pen ??= open()
+      if (x > MARGIN && x + p.width > width - MARGIN + 0.01) {
+        x = MARGIN
+        y += rowH + 5
+        rowH = 0
+      }
+      if (y + p.height > height - 15 && (y > 14 || x > MARGIN)) pen = open()
+      p.draw(pen, x, y)
+      x += p.width + 6
+      rowH = Math.max(rowH, p.height)
+    }
+  }
+  lay(portrait, pw, ph)
+  lay(landscape, ph, pw)
+  return pages
+}
+
+// ---- cut list --------------------------------------------------------------------------------------------------------
+
+function cutList(c: Ctx, groups: Group[]): Page[] {
+  const u: Units = c.settings
+  const [width, height] = PAPER[c.settings.paper]
+  const inner = width - 2 * MARGIN
+  const pages: Page[] = []
+  let pen = new Pen()
+  let y = 0
+  const open = (): void => {
+    pen = new Pen()
+    header(pen, width, 'Cut list', pages.length ? `Page ${pages.length + 1}` : '', c.project)
+    pages.push({ title: 'Cut list', width, height, items: pen.items })
+    y = 30
+  }
+  const room = (need: number): void => {
+    if (y + need > height - MARGIN) open()
+  }
+  open()
+  const cols = [0, 0.38, 0.45, 0.63, 0.79, 0.88].map((f) => MARGIN + inner * f)
+  const head = ['Part', 'Qty', 'Tube', 'Cut length', 'Bends', 'Notches']
+  head.forEach((h, i) => pen.text(cols[i]!, y, h, 2.9, { gray: 0.4 }))
+  y += 2
+  pen.line(MARGIN, y, width - MARGIN, y, { width: 0.3 })
+  for (const g of groups) {
+    room(8)
+    y += 5.6
+    const p = g.part
+    const notches = ENDS.filter((e) => p[e].mode !== 'square').length
+    const cells = [
+      fitText(g.ids.length > 1 ? `${p.name} +${g.ids.length - 1}` : p.name, 3.4, inner * 0.36),
+      `${g.ids.length}`,
+      section(p.od, p.wall, u),
+      length(p.plan.cut, u),
+      `${p.plan.steps.length || '-'}`,
+      `${notches || '-'}`,
+    ]
+    cells.forEach((t, i) => pen.text(cols[i]!, y, t, 3.4, { bold: i === 0 || i === 3 }))
+    pen.line(MARGIN, y + 1.8, width - MARGIN, y + 1.8, { width: 0.1, gray: 0.65 })
+  }
+  y += 10
+  for (const s of c.derived.stock) {
+    room(24)
+    pen.text(MARGIN, y, section(s.od, s.wall, u), 4.2, { bold: true })
+    pen.text(
+      width - MARGIN,
+      y,
+      `${s.bars.length} × ${length(c.settings.stock, u)}, ${length(s.total, u)} used in all`,
+      3.2,
+      { align: 'right' },
+    )
+    y += 3
+    for (const b of s.bars) {
+      room(12)
+      let x = MARGIN
+      const k = inner / c.settings.stock
+      pen.rect(MARGIN, y, inner, 7, { width: 0.2, gray: 0.5 })
+      for (const p of b.pieces) {
+        pen.rect(x, y, p.length * k, 7, { width: 0.3, fill: 0.92 })
+        const w = p.length * k
+        if (w > 12) {
+          pen.text(x + 1.2, y + 3, fitText(p.label, 2.4, w - 2), 2.4)
+          pen.text(x + 1.2, y + 6, fitText(length(p.length, u), 2.4, w - 2), 2.4, { bold: true })
+        }
+        x += (p.length + c.settings.kerf) * k
+      }
+      y += 9
+    }
+    for (const p of s.tooLong) {
+      room(6)
+      pen.text(MARGIN, (y += 4), `${p.label} needs ${length(p.length, u)}, which is longer than your stock.`, 3.3, { bold: true })
+      y += 2
+    }
+    y += 6
+  }
+  return pages
+}
+
+export type Section = 'cutlist' | 'bends' | 'templates'
+
+/** Every page of the shop packet, in order. */
+export function packet(c: Ctx, groups: Group[], sections: Section[] = ['cutlist', 'bends', 'templates']): Page[] {
+  return [
+    ...(sections.includes('cutlist') ? cutList(c, groups) : []),
+    ...(sections.includes('bends') ? groups.map((g) => bendSheet(c, g)) : []),
+    ...(sections.includes('templates') ? templatePages(c, groups) : []),
+  ]
+}

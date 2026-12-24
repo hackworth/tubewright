@@ -1,0 +1,363 @@
+import type { EndId } from '../core/cope'
+import { checkText, degrees, length, section, size, weight } from '../core/format'
+import { defaultTube, type EndMode, type Part, type PartEnd } from '../core/project'
+import { activeBender, type Die, fits, newId } from '../core/tooling'
+import { partCsv } from '../out/csv'
+import { toPdf } from '../out/drawing'
+import { tubeDxf, wrapDxf } from '../out/dxf'
+import { wrapCurve } from '../out/flat'
+import { describeEnd, packet } from '../out/sheets'
+import { safeName } from '../out/bundle'
+import { Choice, LengthInput, Row, TextInput } from './inputs'
+import { download, useApp } from './store'
+
+export function Inspector(): React.JSX.Element {
+  const derived = useApp((s) => s.derived)!
+  const selected = useApp((s) => s.selected)
+  const part = selected ? derived.parts.get(selected) : undefined
+  if (!part) return <Overview />
+  return part.skipped ? <Skipped id={part.id} name={part.name} /> : <PartPanel key={part.id} part={part} />
+}
+
+function Skipped({ id, name }: { id: string; name: string }): React.JSX.Element {
+  const setTube = useApp((s) => s.setTube)
+  return (
+    <aside className="inspector">
+      <h2>{name}</h2>
+      <p>Left out of the cut list and the sheets. Other tubes are still notched to fit it.</p>
+      <button onClick={() => setTube(id, { skip: false })}>Put it back</button>
+    </aside>
+  )
+}
+
+function Overview(): React.JSX.Element {
+  const derived = useApp((s) => s.derived)!
+  const project = useApp((s) => s.project)!
+  const settings = useApp((s) => s.settings)
+  const setSettings = useApp((s) => s.setSettings)
+  const making = [...derived.parts.values()].filter((p) => !p.skipped)
+  const mass = making.reduce((n, p) => n + p.mass, 0)
+  const bends = making.reduce((n, p) => n + p.plan.steps.length, 0)
+  return (
+    <aside className="inspector">
+      <h2>Whole job</h2>
+      <dl className="facts">
+        <div>
+          <dt>Tubes</dt>
+          <dd>{making.length}</dd>
+        </div>
+        <div>
+          <dt>Different parts</dt>
+          <dd>{derived.groups.length}</dd>
+        </div>
+        <div>
+          <dt>Bends</dt>
+          <dd>{bends}</dd>
+        </div>
+        <div>
+          <dt>Steel weight</dt>
+          <dd>{weight(mass, settings)}</dd>
+        </div>
+      </dl>
+
+      <h3>Stock to buy</h3>
+      <ul className="stock">
+        {derived.stock.map((s) => (
+          <li key={`${s.od}|${s.wall}`}>
+            <b>{section(s.od, s.wall, settings)}</b>
+            <span>
+              {s.bars.length} × {length(settings.stock, settings)}
+            </span>
+            <div className="bars" aria-hidden="true">
+              {s.bars.map((b, i) => (
+                <div key={i}>
+                  {b.pieces.map((p, k) => (
+                    <i key={k} style={{ width: `${(p.length / settings.stock) * 100}%` }} title={`${p.label}, ${length(p.length, settings)}`} />
+                  ))}
+                </div>
+              ))}
+            </div>
+            {s.tooLong.length > 0 && <em className="fail">{s.tooLong.map((p) => p.label).join(', ')} will not fit on this stock</em>}
+          </li>
+        ))}
+      </ul>
+      <Row label="Stock length">
+        <LengthInput label="Stock length" value={settings.stock} units={settings} min={100} onChange={(stock) => setSettings({ stock })} />
+      </Row>
+      <Row label="Saw cut width">
+        <LengthInput label="Saw cut width" value={settings.kerf} units={settings} onChange={(kerf) => setSettings({ kerf })} digits={3} />
+      </Row>
+
+      <h3>How notches are cut</h3>
+      <Choice
+        label="How notches are cut"
+        value={settings.edge}
+        onChange={(edge) => setSettings({ edge })}
+        options={[
+          { value: 'fit', label: 'Square to the wall' },
+          { value: 'outside', label: 'Hole saw' },
+        ]}
+      />
+      <p className="note">
+        {settings.edge === 'fit'
+          ? 'For plasma, laser or a grinder. The inside edge touches first and leaves an open bevel for weld.'
+          : 'The line a hole saw leaves on the outside of the tube. Cut it any other way and the inside edge will need grinding.'}
+      </p>
+      <Row label="Weld gap" help="Left between a notch and the tube it sits on">
+        <LengthInput label="Weld gap" value={settings.gap} units={settings} onChange={(gap) => setSettings({ gap })} digits={3} />
+      </Row>
+
+      {project.others.length > 0 && (
+        <>
+          <h3>Not tubes</h3>
+          <p className="note">
+            Shown as outlines and left out of the job: {project.others.slice(0, 12).map((o) => o.name).join(', ')}
+            {project.others.length > 12 && ` and ${project.others.length - 12} more`}.
+          </p>
+        </>
+      )}
+    </aside>
+  )
+}
+
+function PartPanel({ part }: { part: Part }): React.JSX.Element {
+  const settings = useApp((s) => s.settings)
+  const tooling = useApp((s) => s.tooling)
+  const derived = useApp((s) => s.derived)!
+  const project = useApp((s) => s.project)!
+  const setTube = useApp((s) => s.setTube)
+  const show = useApp((s) => s.show)
+  const setTooling = useApp((s) => s.setTooling)
+  const group = derived.groups.find((g) => g.ids.includes(part.id))!
+  const same = group.ids.filter((id) => id !== part.id).map((id) => derived.parts.get(id)!.name)
+  const set = project.perTube[part.id]
+  const { plan } = part
+  const dies = activeBender(tooling)?.dies.filter((d) => fits(d, part.od)) ?? []
+  const own = { ...group, part }
+  const file = safeName(part.name)
+  const ctx = { project: project.name, settings, derived }
+
+  const addDie = (): void => {
+    const bender = activeBender(tooling)
+    if (!bender) return
+    const clr = part.path.bends[0]!.clr
+    const die: Die = {
+      id: newId(),
+      name: `${size(part.od, settings)} × ${length(clr, settings, settings.units === 'mm' ? 0 : 2)} CLR`,
+      od: part.od,
+      clr,
+      maxAngle: 180,
+      grip: 1.5 * part.od,
+      tail: 3 * part.od,
+      markOffset: 0,
+      stretch: 0,
+      spring: [],
+      tested: false,
+    }
+    setTooling({ ...tooling, benders: tooling.benders.map((b) => (b === bender ? { ...b, dies: [...b.dies, die] } : b)) })
+    show('tooling', die.id)
+  }
+  const save = async (): Promise<void> =>
+    download(`${file}.pdf`, await toPdf(packet(ctx, [own], ['bends', 'templates']), part.name), 'application/pdf')
+
+  return (
+    <aside className="inspector">
+      <TextInput className="title" label="Part name" value={part.name} onChange={(name) => setTube(part.id, { name })} />
+      <dl className="facts">
+        <div className="lead">
+          <dt>Cut length</dt>
+          <dd>{length(plan.cut, settings)}</dd>
+        </div>
+        <div>
+          <dt>Tube</dt>
+          <dd>{section(part.od, part.wall, settings)}</dd>
+        </div>
+        <div>
+          <dt>Make</dt>
+          <dd>{group.ids.length}</dd>
+        </div>
+      </dl>
+      {same.length > 0 && <p className="note">Same as {same.join(', ')}.</p>}
+      {group.mirrorOf && <p className="note">Mirror image of {group.mirrorOf.name}.</p>}
+
+      {part.checks.length > 0 && (
+        <ul className="checks">
+          {part.checks.map((c, i) => (
+            <li key={i} className={c.level}>
+              {checkText(c, settings)}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {plan.steps.length > 0 && (
+        <section>
+          <h3>Bends</h3>
+          <Row label="Die">
+            <select value={set?.die ?? ''} onChange={(e) => setTube(part.id, { die: e.target.value || undefined })} aria-label="Die">
+              <option value="">{part.die && !set?.die ? `Closest: ${part.die.name}` : 'Closest in the rack'}</option>
+              {dies.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </Row>
+          {!dies.length && <button onClick={addDie}>Add a die for {size(part.od, settings)} tube</button>}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Bend</th>
+                <th scope="col">Mark at</th>
+                <th scope="col">Turn</th>
+                <th scope="col">Bend to</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.steps.map((s, i) => (
+                <tr key={i}>
+                  <th scope="row">{i + 1}</th>
+                  <td>{length(s.mark, settings)}</td>
+                  <td>{Math.abs(s.rotate) < 0.05 ? '-' : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'cw' : 'ccw'}`}</td>
+                  <td>{degrees(s.bendTo)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="note">Measured from end {plan.fromB ? 'B' : 'A'}. Turns are seen looking down the tube from that end.</p>
+        </section>
+      )}
+
+      <EndCard part={part} end="a" />
+      <EndCard part={part} end="b" />
+
+      <section>
+        <h3>Material</h3>
+        <Row label="Wall thickness" help={set?.wall === undefined ? undefined : 'Changed from the CAD model'}>
+          <LengthInput
+            label="Wall thickness"
+            value={part.wall ?? 0}
+            units={settings}
+            digits={3}
+            onChange={(w) => setTube(part.id, { wall: w > 0 && w < part.od / 2 ? w : undefined })}
+          />
+        </Row>
+      </section>
+
+      <section className="downloads">
+        <h3>This part only</h3>
+        <button onClick={() => void save()}>Sheet and templates (PDF)</button>
+        <button onClick={() => download(`${file} flat.dxf`, tubeDxf(part, settings), 'application/dxf')}>Whole tube, flat (DXF)</button>
+        <button onClick={() => download(`${file}.csv`, partCsv(part, settings), 'text/csv')}>Numbers (CSV)</button>
+        <button className="quiet" onClick={() => setTube(part.id, { skip: true })}>
+          Leave this tube out of the job
+        </button>
+      </section>
+    </aside>
+  )
+}
+
+const MODES: { value: EndMode; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'drawn', label: 'As drawn' },
+  { value: 'cope', label: 'Notch' },
+  { value: 'miter', label: 'Miter' },
+  { value: 'square', label: 'Square' },
+]
+
+function EndCard({ part, end }: { part: Part; end: EndId }): React.JSX.Element {
+  const settings = useApp((s) => s.settings)
+  const derived = useApp((s) => s.derived)!
+  const project = useApp((s) => s.project)!
+  const setEnd = useApp((s) => s.setEnd)
+  const hover = useApp((s) => s.hover)
+  const e = part[end]
+  const set = project.perTube[part.id]?.[end] ?? defaultTube()[end]
+  const label = end.toUpperCase()
+  const corner = e.contacts.filter((c) => c.mutual)
+
+  const choose = (mode: EndMode): void => {
+    // Start from whatever automatic had picked, so switching never empties the list.
+    const now = set.targets.length ? set.targets : e.targets.length ? e.targets : e.contacts.map((c) => c.target)
+    const targets = mode === 'miter' ? [(corner.find((c) => now.includes(c.target)) ?? corner[0])!.target] : mode === 'cope' ? now : set.targets
+    setEnd(part.id, end, { mode, targets, offset: mode === 'square' && set.mode !== 'square' ? 0 : set.offset })
+  }
+  const toggle = (id: string, on: boolean): void =>
+    setEnd(part.id, end, { targets: on ? [...set.targets, id] : set.targets.filter((t) => t !== id) })
+
+  return (
+    <section>
+      <h3>End {label}</h3>
+      <Choice
+        label={`End ${label}`}
+        value={set.mode}
+        onChange={choose}
+        options={MODES.filter((m) => m.value !== 'drawn' || e.hasDrawn).map((m) => ({
+          ...m,
+          disabled: (m.value === 'cope' && !e.contacts.length) || (m.value === 'miter' && !corner.length),
+          title:
+            m.value === 'cope' && !e.contacts.length
+              ? 'This end does not reach another tube'
+              : m.value === 'miter' && !corner.length
+                ? 'A miter needs another tube that ends here too'
+                : undefined,
+        }))}
+      />
+      {(set.mode === 'cope' || set.mode === 'miter') && (
+        <ul className="targets">
+          {(set.mode === 'miter' ? corner : e.contacts).map((c) => (
+            <li key={c.target} onMouseEnter={() => hover(c.target)} onMouseLeave={() => hover(undefined)}>
+              <label>
+                <input
+                  type={set.mode === 'miter' ? 'radio' : 'checkbox'}
+                  name={`${part.id}${end}`}
+                  checked={set.targets.includes(c.target)}
+                  onChange={(x) => (set.mode === 'miter' ? setEnd(part.id, end, { targets: [c.target] }) : toggle(c.target, x.target.checked))}
+                />
+                {derived.parts.get(c.target)?.name}
+                <span>
+                  {degrees(c.angle)}
+                  {c.offset > 0.25 && `, ${length(c.offset, settings)} off center`}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {set.mode === 'square' && (
+        <Row label="Add length" help="Past the end drawn in CAD. Negative makes it shorter.">
+          <LengthInput label="Add length" value={set.offset} units={settings} min={-1e4} onChange={(offset) => setEnd(part.id, end, { offset })} />
+        </Row>
+      )}
+      {describeEnd({ project: '', settings, derived }, part, end).map((t) => (
+        <p key={t}>{t}</p>
+      ))}
+      {e.mode !== 'square' && <Curve part={part} end={end} e={e} />}
+    </section>
+  )
+}
+
+/** The wrap template in miniature. */
+function Curve({ part, end, e }: { part: Part; end: EndId; e: PartEnd }): React.JSX.Element {
+  const settings = useApp((s) => s.settings)
+  const pts = wrapCurve(part, end)
+  const w = pts[pts.length - 1]![0]
+  const depth = e.profile.max - e.profile.min
+  const h = depth + w * 0.1
+  const line = pts.map(([x, y]) => `${x.toFixed(2)},${(-y).toFixed(2)}`).join(' ')
+  const name = `${safeName(part.name)} end ${end.toUpperCase()} wrap.dxf`
+  return (
+    <figure className="curve">
+      <svg viewBox={`0 ${-w * 0.02} ${w} ${h + w * 0.02}`} role="img" aria-label={`Notch shape, ${length(depth, settings)} deep`}>
+        <polygon points={`0,${h} ${line} ${w},${h}`} />
+        <polyline points={line} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <figcaption>
+        {length(depth, settings)} deep, {length(w, settings)} around
+        <button className="quiet" onClick={() => download(name, wrapDxf(part, end, settings), 'application/dxf')}>
+          Wrap (DXF)
+        </button>
+      </figcaption>
+    </figure>
+  )
+}

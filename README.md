@@ -1,0 +1,100 @@
+# Tubewright
+
+Turn a STEP file into bend sheets, notch templates and a cut list for round tube.
+
+Draw a roll cage, chassis or frame in any CAD program, export it as STEP, and open it in Tubewright. It finds the tubes, works out how each one meets its neighbours, checks every bend against your bender and dies, and gives you what you need at the saw, the bender and the notcher.
+
+It runs entirely in the browser. Files are read on your computer and never uploaded.
+
+> **Make a test piece first.** This is new software, and a cage or chassis is a safety item. Check the numbers against your own tooling before you cut good tube.
+
+![A roll cage in Tubewright, with one tube selected](docs/screenshot.png)
+
+## What it does
+
+**Reads the model**
+- Finds round tubes in parts, assemblies and frames fused into one solid. Everything else is shown as an outline.
+- Handles tubes that CAD exported as spline surfaces, which CATIA does with bent tube.
+- Accepts solid bars, as people often draw them. You fill in the wall.
+- Opens a newer export of the same file without losing your choices, as long as the tube names match.
+
+**Checks the bends**
+- Keeps a rack of benders and dies: tube size, centerline radius (CLR), largest angle, clamp length, tail length, mark offset, stretch and springback.
+- Refits each tube to the radius of the die you own. Ends and corner points stay where you drew them.
+- Says why a tube cannot be bent: no die, too much angle, too little straight between bends, or a radius that does not fit.
+- Adds extra length when an end is too short to clamp, and tells you to trim it after bending.
+- Works out stretch and springback from one test bend.
+
+**Fits the ends**
+- Picks which tube runs through and which is notched at each joint. You can change any end to a notch, a miter or a square cut, and choose the tubes it fits to.
+- Notches to several tubes at once, to bends, off center, and with a weld gap.
+- Uses the notch from your CAD model if you already cut one.
+- Works out the cut for a square-to-the-wall process (plasma, laser, grinder) or for a hole saw.
+
+**Gives you**
+- A PDF with a cut list, a sheet per part, and true-size wrap templates to tape round the tube
+- A DXF of each whole tube laid flat, for a rotary-axis cutter, with cut paths, bend marks and bend directions on separate layers
+- A DXF of each wrap template
+- Hole-saw angle, offset and position for joints a hole saw can make
+- Stock lengths to buy, with the pieces nested on to them
+- Repeated and mirror-image parts picked out
+- CSV of all the numbers
+
+## Run it
+
+Needs Node 22 or newer.
+
+```sh
+npm install
+npm run dev
+```
+
+`npm run build` puts a static site in `dist/`, which any web server can host. Or use Docker:
+
+```sh
+docker build -t tubewright .
+docker run -p 8080:8080 tubewright
+```
+
+## How to read the numbers
+
+- **End A and end B** are marked in the 3D view and on every sheet. Each sheet says which end to measure from.
+- **Marks** are where each bend starts, plus your die's mark offset.
+- **Turns** are clockwise or counter-clockwise looking down the tube from the end you measure from.
+- **The reference line** is 0° for everything. On a bent tube it runs along the inside of the first bend from end A. On a straight tube it is on the long side of the first notch. Scribe it before you bend, because both notches are clocked from it.
+- **The long point** is the longest part of a notched end. Cut lengths are from long point to long point.
+- **Templates** go on with the print facing out. Both side edges are the reference line.
+
+## Limits
+
+- Round tube only. Square and rectangular tube are not recognised.
+- One die per tube.
+- It does not check whether a part-bent tube will hit the bender or the floor.
+- The starter dies use common sizes with guessed clamp lengths. They are marked "Not tested" until you put in your own numbers.
+- The thin-wall warning is a rule of thumb, taken from the no-mandrel limits [Rogue Fabrication](https://www.roguefab.com/bender-configurator/) publishes for 1.75 inch steel tube.
+- A bend drawn as a freeform curve is replaced by round ones, and the sheet says how far they stray from the drawing.
+
+## How it works
+
+| Folder | What is in it |
+| --- | --- |
+| `src/core/step` | STEP reader: text, geometry, splines and assembly structure |
+| `src/core/recognize.ts` | Faces to tubes |
+| `src/core/path.ts` | Centerlines as straights and bends |
+| `src/core/joints.ts`, `cope.ts` | Which ends meet, and the shape of each cut |
+| `src/core/bending.ts`, `tooling.ts` | Bend plans, checks and dies |
+| `src/core/project.ts` | Turns the model and your choices into finished parts |
+| `src/out` | Sheets, PDF, SVG, DXF, CSV and ZIP |
+| `src/ui` | The app |
+
+`src/core` and `src/out` do not touch the page, so they also run in Node.
+
+There is no CAD kernel. Tubes are cylinders and tori, and a STEP file states those exactly, so a small reader is enough and the app stays light. The tests do use a kernel: `scripts/make-fixtures.mjs` builds models with OpenCascade, and points sampled along the notches it cuts have to be within 0.002 mm of the ones worked out here.
+
+```sh
+npm test
+```
+
+## License
+
+[MIT](LICENSE). The bundled Barlow typeface is under the [SIL Open Font License](https://openfontlicense.org).
