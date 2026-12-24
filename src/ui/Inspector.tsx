@@ -1,7 +1,8 @@
 import type { EndId } from '../core/cope'
 import { checkText, degrees, length, section, size, weight } from '../core/format'
-import { defaultTube, type EndMode, type Joint, type Part, type PartEnd } from '../core/project'
-import { activeBender, type Die, fits, newId } from '../core/tooling'
+import { libraryDie } from '../core/library'
+import { defaultTube, type EndMode, isFreeform, type Joint, type Part, type PartEnd } from '../core/project'
+import { activeBender, drawnRadius, matchingDies, plainDie } from '../core/tooling'
 import { partCsv } from '../out/csv'
 import { toPdf } from '../out/drawing'
 import { tubeDxf, wrapDxf } from '../out/dxf'
@@ -165,28 +166,19 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
   const same = group.ids.filter((id) => id !== part.id).map((id) => derived.parts.get(id)!.name)
   const set = project.perTube[part.id]
   const { plan } = part
-  const dies = activeBender(tooling)?.dies.filter((d) => fits(d, part.od)) ?? []
+  const bender = activeBender(tooling)
+  const drawn = project.tubes.find((t) => t.id === part.id)!
+  const radii = drawn.path.bends.map((b) => b.clr)
+  const dies = matchingDies(bender, part.od, radii, isFreeform(drawn))
+  const clr = drawnRadius(radii, isFreeform(drawn))
   const own = { ...group, part }
   const file = safeName(part.name)
   const ctx = { project: project.name, settings, derived }
 
+  // Asked for when someone does own the die and has not told us yet.
   const addDie = (): void => {
-    const bender = activeBender(tooling)
-    if (!bender) return
-    const clr = part.path.bends[0]!.clr
-    const die: Die = {
-      id: newId(),
-      name: `${size(part.od, settings)} × ${length(clr, settings, settings.units === 'mm' ? 0 : 2)} CLR`,
-      od: part.od,
-      clr,
-      maxAngle: 180,
-      grip: 1.5 * part.od,
-      tail: 3 * part.od,
-      markOffset: 0,
-      stretch: 0,
-      spring: [],
-      tested: false,
-    }
+    if (!bender || clr === undefined) return
+    const die = libraryDie(bender, part.od, clr) ?? plainDie(part.od / 25.4, clr / 25.4)
     setTooling({ ...tooling, benders: tooling.benders.map((b) => (b === bender ? { ...b, dies: [...b.dies, die] } : b)) })
     show('tooling', die.id)
   }
@@ -227,37 +219,50 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
         <section>
           <h3>Bends</h3>
           <Row label="Die">
-            <select value={set?.die ?? ''} onChange={(e) => setTube(part.id, { die: e.target.value || undefined })} aria-label="Die">
-              <option value="">{part.die && !set?.die ? `Closest: ${part.die.name}` : 'Closest in the rack'}</option>
-              {dies.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+            {dies.length > 1 ? (
+              <select value={part.die?.id} onChange={(e) => setTube(part.id, { die: e.target.value })} aria-label="Die">
+                {dies.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <b>{part.die?.name ?? 'No match'}</b>
+            )}
           </Row>
-          {!dies.length && <button onClick={addDie}>Add a die for {size(part.od, settings)} tube</button>}
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Bend</th>
-                <th scope="col">Mark at</th>
-                <th scope="col">Turn</th>
-                <th scope="col">Bend to</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plan.steps.map((s, i) => (
-                <tr key={i}>
-                  <th scope="row">{i + 1}</th>
-                  <td>{length(s.mark, settings)}</td>
-                  <td>{Math.abs(s.rotate) < 0.05 ? '-' : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'cw' : 'ccw'}`}</td>
-                  <td>{degrees(s.bendTo)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="note">Measured from end {plan.fromB ? 'B' : 'A'}. Turns are seen looking down the tube from that end.</p>
+          {!part.die && clr !== undefined && (
+            <button onClick={addDie}>
+              I have a {size(part.od, settings)} × {size(clr, settings)} CLR die
+            </button>
+          )}
+          {part.die ? (
+            <>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Bend</th>
+                    <th scope="col">Mark at</th>
+                    <th scope="col">Turn</th>
+                    <th scope="col">Bend to</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {plan.steps.map((s, i) => (
+                    <tr key={i}>
+                      <th scope="row">{i + 1}</th>
+                      <td>{length(s.mark, settings)}</td>
+                      <td>{Math.abs(s.rotate) < 0.05 ? '-' : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'cw' : 'ccw'}`}</td>
+                      <td>{degrees(s.bendTo)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="note">Measured from end {plan.fromB ? 'B' : 'A'}. Turns are seen looking down the tube from that end.</p>
+            </>
+          ) : (
+            <p className="note">There are no marks or angles until a die matches. Change the radius in CAD, or add the die if you own it.</p>
+          )}
         </section>
       )}
 

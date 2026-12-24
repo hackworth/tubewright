@@ -152,7 +152,7 @@ function bendSheet(c: Ctx, group: Group): Page {
     ['Cut length', length(part.plan.cut, u)],
     ...(part.plan.steps.length
       ? ([
-          ['Die', part.die ? part.die.name : 'None fits'],
+          ['Die', part.die ? part.die.name : 'No match'],
           ['Finished length', length(part.plan.finished, u)],
         ] as [string, string][])
       : []),
@@ -177,7 +177,10 @@ function bendSheet(c: Ctx, group: Group): Page {
   picture(pen, part, MARGIN, y, inner, picH)
   y += picH + 4
 
-  if (part.plan.steps.length) {
+  if (part.plan.steps.length && !part.die) {
+    pen.text(MARGIN, y, 'No bend instructions, because no die matches this tube.', 3.8, { bold: true })
+    y += 4
+  } else if (part.plan.steps.length) {
     const from = part.plan.fromB ? 'B' : 'A'
     const { cut, steps } = part.plan
     // The straight stock with every mark on it.
@@ -419,6 +422,14 @@ function cutList(c: Ctx, groups: Group[]): Page[] {
     if (y + need > height - MARGIN) open()
   }
   open()
+  const cannot = groups.filter((g) => g.part.checks.some((k) => k.level === 'fail')).map((g) => g.part.name)
+  if (cannot.length) {
+    for (const l of wrap(`Do not cut yet. These cannot be made as they are: ${cannot.join(', ')}.`, 3.6, inner)) {
+      pen.text(MARGIN, y, l, 3.6, { bold: true })
+      y += 5
+    }
+    y += 3
+  }
   const cols = [0, 0.38, 0.45, 0.63, 0.79, 0.88].map((f) => MARGIN + inner * f)
   const head = ['Part', 'Qty', 'Tube', 'Cut length', 'Bends', 'Notches']
   head.forEach((h, i) => pen.text(cols[i]!, y, h, 2.9, { gray: 0.4 }))

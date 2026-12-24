@@ -21,7 +21,7 @@ import { type Contact, type Crossing, findContacts, findCrossings, type Member, 
 import { type Bar, nest, type Piece } from './nest'
 import { pathLength, refit, type Seg, segments, type TubePath } from './path'
 import type { ImportedTube } from './step/import'
-import { activeBender, closestDie, type Die, type Tooling } from './tooling'
+import { activeBender, type Die, matchingDies, type Tooling } from './tooling'
 import { angleAbout, DEG, dot, lerp, mul, reject, unit } from './vec'
 
 /** `drawn` uses the notch that was cut in the CAD model. */
@@ -43,7 +43,7 @@ export interface TubeSetting {
   name?: string
   /** Wall thickness, when the model does not say or the stock differs. */
   wall?: number
-  /** A die id. Left out, the closest radius in the rack is used. */
+  /** A die id, for when more than one matches the drawn radius. Ignored if it does not match. */
   die?: string
   a: EndSetting
   b: EndSetting
@@ -256,6 +256,9 @@ function autoTargets(
   return { mode: 'cope', targets }
 }
 
+/** Bends that were not drawn as arcs, so their radius is a fit and not a number someone chose. */
+export const isFreeform = (tube: { deviation: number }): boolean => tube.deviation > 0.1
+
 export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSetting>, settings: Settings, tooling: Tooling): Derived {
   const bender = activeBender(tooling)
 
@@ -266,8 +269,8 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
     let die: Die | undefined
     let drawnClr: number | undefined
     if (path.bends.length) {
-      const drawn = path.bends[0]!.clr
-      die = bender?.dies.find((d) => d.id === setting.die) ?? closestDie(bender, tube.od, drawn)
+      const dies = matchingDies(bender, tube.od, path.bends.map((b) => b.clr), isFreeform(tube))
+      die = dies.find((d) => d.id === setting.die) ?? dies[0]
       if (die) {
         const clr = die.clr
         const off = path.bends.reduce((m, b) => (Math.abs(b.clr - clr) > Math.abs(m - clr) ? b.clr : m), clr)
@@ -455,6 +458,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       longB: b.profile.max,
       die: w.die,
       bender,
+      freeform: isFreeform(w.tube),
     })
     checks.unshift(...plan.checks)
     if (w.wall === null)

@@ -108,6 +108,13 @@ export function makeDie(modelId: string, size: Size, row: number[]): Die {
   }
 }
 
+/** The library's version of a die, if this bender came from it and the maker sells that size. */
+export function libraryDie(bender: Bender, od: number, clr: number): Die | undefined {
+  const size = LIBRARY.find((m) => m.id === bender.model)?.sizes.find((s) => Math.abs(s.od - od) < 0.3 && s.dies.some((d) => Math.abs(d[0]! - clr) <= 1))
+  const rows = size?.dies.filter((d) => Math.abs(d[0]! - clr) <= 1).sort((a, b) => b[1]! - a[1]!)
+  return rows?.length ? makeDie(bender.model!, size!, rows[0]!) : undefined
+}
+
 export const makeBender = (model: Model, dies: Die[]): Bender => ({
   id: newId(),
   name: `${model.maker} ${model.name}`,

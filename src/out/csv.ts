@@ -24,7 +24,7 @@ export function cutListCsv(d: Derived, s: Settings): string {
       n(g.part.plan.cut),
       n(g.part.plan.finished),
       g.part.plan.steps.length,
-      g.part.die?.name ?? '',
+      g.part.die?.name ?? (g.part.path.bends.length ? 'No match' : ''),
       Number(g.part.mass.toFixed(3)),
       g.ids
         .slice(1)
@@ -44,7 +44,8 @@ export function partCsv(part: Part, s: Settings): string {
     ['Measured from end', part.plan.fromB ? 'B' : 'A'],
     [],
     ['Bend', `Mark (${u})`, 'Turn from last bend (deg)', 'Turn from first bend (deg)', 'Bend to (deg)', 'Finished angle (deg)'],
-    ...part.plan.steps.map((b, i) => [i + 1, n(b.mark), +b.rotate.toFixed(3), +b.clock.toFixed(3), +b.bendTo.toFixed(2), +b.angle.toFixed(3)]),
+    ...(part.path.bends.length && !part.die ? [['No matching die']] : []),
+    ...(part.die ? part.plan.steps : []).map((b, i) => [i + 1, n(b.mark), +b.rotate.toFixed(3), +b.clock.toFixed(3), +b.bendTo.toFixed(2), +b.angle.toFixed(3)]),
     [],
     ['Corner points', `X (${u})`, `Y (${u})`, `Z (${u})`],
     ...nodes(part.path).map((p, i, all) => [i === 0 ? 'A' : i === all.length - 1 ? 'B' : i, n(p[0]), n(p[1]), n(p[2])]),

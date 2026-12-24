@@ -23,7 +23,7 @@ It runs entirely in the browser. Files are read on your computer and never uploa
 **Checks the bends**
 - Has the makers' die lists for the JD2 Model 3, 32 and 4, the Rogue Fabrication M600, M601, M605 and M625, and the Pro-Tools 105 (180° round tube dies). Pick your bender and tick the dies you own.
 - Keeps a rack of benders and dies: tube size, centerline radius (CLR), largest angle, wall limits, clamp length, tail length, mark offset, stretch and springback.
-- Refits each tube to the radius of the die you own. Ends and corner points stay where you drew them.
+- Only calls a tube bendable if you own a die with the tube size and centerline radius it was drawn at. Otherwise it says which radius was drawn and which you have.
 - Says why a tube cannot be bent: no die, too much angle, too little straight between bends, a wall the die is not rated for, or a radius that does not fit.
 - Adds extra length when an end is too short to clamp, and tells you to trim it after bending.
 - Works out stretch and springback from one test bend.

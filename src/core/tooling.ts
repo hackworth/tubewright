@@ -150,9 +150,24 @@ const SAME_OD = 0.3 // mm
 
 export const fits = (die: Die, od: number): boolean => Math.abs(die.od - od) <= SAME_OD
 
-/** The die in the rack that is closest to the radius that was drawn. */
-export function closestDie(bender: Bender | undefined, od: number, clr: number): Die | undefined {
-  return bender?.dies
-    .filter((d) => fits(d, od))
-    .sort((a, b) => Math.abs(a.clr - clr) - Math.abs(b.clr - clr) || Number(b.tested) - Number(a.tested) || b.maxAngle - a.maxAngle)[0]
+/**
+ * How far a drawn radius may be from a die's and still count as that die. An arc comes out of CAD exactly as drawn, so
+ * this only allows for rounding, like 152 for 6 inches. The radius of a freeform curve is our own fit, and on real files
+ * the bends of one tube come out up to 4 percent apart.
+ */
+export const clrSlack = (clr: number, freeform: boolean): number => (freeform ? 0.05 * clr : 1)
+
+/** The one radius a tube was drawn at, or undefined if its bends differ by more than any single die could cover. */
+export function drawnRadius(clrs: number[], freeform = false): number | undefined {
+  const [lo, hi] = [Math.min(...clrs), Math.max(...clrs)]
+  const mid = (lo + hi) / 2
+  return clrs.length && hi - mid <= clrSlack(mid, freeform) ? mid : undefined
+}
+
+/** Dies that can make a tube the way it was drawn: right size, and the same radius at every bend. Best one first. */
+export function matchingDies(bender: Bender | undefined, od: number, clrs: number[], freeform = false): Die[] {
+  const worst = (d: Die): number => Math.max(...clrs.map((c) => Math.abs(c - d.clr)))
+  return (bender?.dies ?? [])
+    .filter((d) => fits(d, od) && clrs.every((c) => Math.abs(c - d.clr) <= clrSlack(d.clr, freeform)))
+    .sort((a, b) => worst(a) - worst(b) || Number(b.tested) - Number(a.tested) || b.maxAngle - a.maxAngle)
 }

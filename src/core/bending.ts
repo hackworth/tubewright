@@ -1,5 +1,5 @@
 import { bendClocks, type TubePath } from './path'
-import { arcUsed, type Bender, bendTo, type Die } from './tooling'
+import { arcUsed, type Bender, bendTo, type Die, drawnRadius, fits } from './tooling'
 import { DEG } from './vec'
 
 export type Level = 'fail' | 'warn' | 'info'
@@ -40,7 +40,7 @@ export interface BendPlan {
 }
 
 export interface PlanInput {
-  /** Already refitted to the die's radius. */
+  /** Already refitted to the die's radius, or as drawn when no die matches. */
   path: TubePath
   od: number
   wall: number | null
@@ -49,6 +49,8 @@ export interface PlanInput {
   longB: number
   die: Die | undefined
   bender: Bender | undefined
+  /** The bends were drawn as freeform curves, so their radii are approximate. */
+  freeform?: boolean
 }
 
 /**
@@ -113,6 +115,29 @@ function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
   return { fromB, finished, extraStart, extraTail, cut: finished + extraStart + extraTail, steps, checks }
 }
 
+/** Why none of the dies can make this tube. The design has to follow the tooling, so this names what there is to design to. */
+function noDie({ path, od, bender, freeform }: PlanInput): Check {
+  const radii = [...new Set((bender?.dies ?? []).filter((d) => fits(d, od)).map((d) => d.clr))].sort((a, b) => a - b)
+  if (!radii.length) return { level: 'fail', text: 'No die in the rack fits {0} tube.', lengths: [od] }
+  const drawn = path.bends.map((b) => b.clr)
+  const clr = drawnRadius(drawn, freeform)
+  if (clr === undefined)
+    return {
+      level: 'fail',
+      text: 'Drawn with bends from {0} to {1} CLR. Each tube is made on one die, so draw them all at the same radius.',
+      lengths: [Math.min(...drawn), Math.max(...drawn)],
+    }
+  // Only the nearest few, so the message stays readable with a full rack.
+  const near = [...radii].sort((a, b) => Math.abs(a - clr) - Math.abs(b - clr)).slice(0, 4).sort((a, b) => a - b)
+  const names = near.map((_, i) => `{${i + 2}}`)
+  const have = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]
+  return {
+    level: 'fail',
+    text: `Drawn at ${freeform ? 'roughly ' : ''}{0} CLR, and you have no {1} die with that radius. ${near.length < radii.length ? 'Your nearest are' : near.length > 1 ? 'You have' : 'You only have'} ${have}.`,
+    lengths: [clr, od, ...near],
+  }
+}
+
 /** Marks, angles and rotations for a tube, plus everything about it that this bender and die cannot do. */
 export function planBends(input: PlanInput): BendPlan {
   const { path, od, wall, die, bender } = input
@@ -126,7 +151,7 @@ export function planBends(input: PlanInput): BendPlan {
   if (bender && od > bender.maxOd + 0.3)
     checks.push({ level: 'fail', text: `Too big for ${bender.name}, which takes up to {0}.`, lengths: [bender.maxOd] })
   if (!die) {
-    checks.push({ level: 'fail', text: 'No die in the rack fits {0} tube.', lengths: [od] })
+    checks.push(noDie(input))
     return plan
   }
   path.bends.forEach((bend, i) => {

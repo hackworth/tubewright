@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import { planBends } from '../src/core/bending'
-import { LIBRARY, makeBender, makeDie } from '../src/core/library'
-import { closestDie, type Die, plainDie, starterTooling, tidyTooling } from '../src/core/tooling'
-import { markNote } from '../src/out/sheets'
-import { DEG } from './helpers'
+import { LIBRARY, libraryDie, makeBender, makeDie } from '../src/core/library'
+import { drawnRadius, type Die, matchingDies, plainDie, starterTooling, tidyTooling } from '../src/core/tooling'
+import { cutListCsv, partCsv } from '../src/out/csv'
+import { flatTube } from '../src/out/flat'
+import { markNote, packet } from '../src/out/sheets'
+import { defaultSettings, derive } from '../src/core/project'
+import { checkText } from '../src/core/format'
+import { DEG, load } from './helpers'
 
 const inch = 25.4
 const model = (id: string) => LIBRARY.find((m) => m.id === id)!
@@ -92,7 +96,7 @@ describe('die library', () => {
   test('with both lengths of a die in the rack, uses the one that goes further', () => {
     const m = model('jd2-32')
     const b = makeBender(m, [die('jd2-32', '1 3/4"', 6.5, 90), die('jd2-32', '1 3/4"', 6.5, 180)])
-    expect(closestDie(b, 1.75 * inch, 6 * inch)!.maxAngle).toBe(180)
+    expect(matchingDies(b, 1.75 * inch, [6.5 * inch])[0]!.maxAngle).toBe(180)
   })
 
   test('the sheet says what the marks are', () => {
@@ -120,5 +124,75 @@ describe('saved tooling', () => {
     const mine = { benders: [...old.benders, { ...blank('m'), dies: [plainDie(1.75, 6)] }, { ...blank('n'), name: 'Hossfeld' }], activeId: 'm' }
     expect(tidyTooling(mine).benders.map((b) => b.name)).toEqual(['Example', 'New bender', 'Hossfeld'])
     expect(tidyTooling(mine).activeId).toBe('m')
+  })
+})
+
+describe('only a matching die will do', () => {
+  const u = { units: 'in', fractions: false } as const
+  const rack = (...dies: Die[]) => ({ activeId: 'x', benders: [{ id: 'x', name: 'X', maxOd: 60, dies }] })
+  const { tubes } = load('public/demo-cage.step')
+  const hoop = tubes.find((t) => t.name === 'Main hoop')!
+  const fails = (t: typeof hoop, dies: Die[], die?: string) => {
+    const per = die ? { [t.id]: { a: { mode: 'auto' as const, targets: [], offset: 0 }, b: { mode: 'auto' as const, targets: [], offset: 0 }, die } } : {}
+    const p = derive([t], per, defaultSettings(), rack(...dies)).parts.get(t.id)!
+    return { p, text: p.checks.filter((c) => c.level === 'fail').map((c) => checkText(c, u)) }
+  }
+  const at = (...clrs: number[]) => ({ ...hoop, path: { ...hoop.path, bends: hoop.path.bends.map((b, i) => ({ ...b, clr: clrs[i % clrs.length]! * inch })) } })
+
+  test('a nearby radius is not used, and the drawing is left as it was', () => {
+    const { p, text } = fails(hoop, [plainDie(1.75, 5.5), plainDie(1.75, 6.5), plainDie(1.5, 6)])
+    expect(p.die).toBeUndefined()
+    expect(p.path).toEqual(hoop.path)
+    expect(text).toEqual(['Drawn at 6.000" CLR, and you have no 1.750" die with that radius. You have 5.500" and 6.500".'])
+    expect(fails(hoop, [plainDie(1.75, 6)])).toMatchObject({ text: [], p: { die: { name: '1.75" × 6" CLR' } } })
+  })
+
+  test('picking a die by hand does not get round it', () => {
+    const [right, wrong] = [plainDie(1.75, 6), plainDie(1.75, 4.5)]
+    expect(fails(hoop, [wrong], wrong.id).p.die).toBeUndefined()
+    expect(fails(hoop, [wrong, right], wrong.id).p.die).toBe(right)
+    const other = plainDie(1.75, 6)
+    expect(fails(hoop, [right, other], other.id).p.die).toBe(other)
+  })
+
+  test('gives no bend instructions without a die, anywhere', () => {
+    const [no, yes] = [plainDie(1.75, 4.5), plainDie(1.75, 6)].map((d) => derive([hoop], {}, defaultSettings(), rack(d)))
+    const texts = (d: typeof no) =>
+      packet({ project: 'x', settings: defaultSettings(), derived: d! }, d!.groups, ['cutlist', 'bends']).flatMap((p) => p.items.flatMap((i) => ('text' in i ? [String(i.text)] : [])))
+    const mark = '43.761"'
+    expect(texts(yes!)).toContain(mark)
+    expect(texts(no!)).not.toContain(mark)
+    expect(texts(no!)).toEqual(expect.arrayContaining(['No bend instructions, because no die matches this tube.', 'Do not cut yet. These cannot be made as they are: Main hoop.']))
+    const part = (d: typeof no) => [...d!.parts.values()][0]!
+    expect([flatTube(part(yes!)).bends.length, flatTube(part(no!)).bends.length]).toEqual([4, 0])
+    expect(partCsv(part(no!), defaultSettings())).toMatch(/No matching die/)
+    expect(partCsv(part(no!), defaultSettings())).not.toMatch(/43\.76/)
+    expect(cutListCsv(no!, defaultSettings())).toMatch(/No match/)
+  })
+
+  test('allows for rounding, but not for another die', () => {
+    expect(matchingDies(rack(plainDie(1.75, 6)).benders[0], 44.45, [152])).toHaveLength(1)
+    expect(matchingDies(rack(plainDie(1.75, 6)).benders[0], 44.45, [150])).toHaveLength(0)
+  })
+
+  test('says so when one tube is drawn with two radii, even if there is a die for each', () => {
+    const { p, text } = fails(at(4.5, 6), [plainDie(1.75, 4.5), plainDie(1.75, 6)])
+    expect(p.die).toBeUndefined()
+    expect(text[0]).toBe('Drawn with bends from 4.500" to 6.000" CLR. Each tube is made on one die, so draw them all at the same radius.')
+  })
+
+  test('freeform bends match on their approximate radius', () => {
+    const fitted = [96.37, 99.77, 100, 102.59]
+    const b = rack({ ...plainDie(30 / inch, 100 / inch) }, { ...plainDie(30 / inch, 114.3 / inch) }).benders[0]
+    expect(matchingDies(b, 30, fitted, true).map((d) => Math.round(d.clr))).toEqual([100])
+    expect(matchingDies(b, 30, fitted, false)).toEqual([])
+    const mid = drawnRadius(fitted, true)!
+    expect(matchingDies(rack(plainDie(30 / inch, mid / inch)).benders[0], 30, fitted, true)).toHaveLength(1)
+  })
+
+  test("adds the maker's own die when the bender is a known one", () => {
+    const b = makeBender(model('rogue-m605'), [])
+    expect(libraryDie(b, 44.45, 152.4)).toMatchObject({ name: '1 3/4" × 6" CLR', markOffset: expect.closeTo(-152.4) })
+    expect(libraryDie(b, 44.45, 5.5 * inch)).toBeUndefined()
   })
 })
