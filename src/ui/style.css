@@ -203,6 +203,9 @@ dialog::backdrop { background: rgb(10 14 18 / 0.5); }
 .picker-size > div { display: flex; flex-wrap: wrap; gap: 2px 18px; }
 .tick { display: inline-flex; align-items: center; gap: 6px; min-width: 84px; min-height: 28px; cursor: pointer; white-space: nowrap; }
 .tick:has(:disabled) { color: var(--soft); cursor: default; }
+.picker-other { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.picker-other label { display: inline-flex; align-items: center; gap: 7px; }
+.picker-top input { height: 32px; width: min(280px, 100%); border: 1px solid var(--line); border-radius: 5px; background: var(--raised); padding: 0 8px; }
 .picker-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .die-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; padding: 14px; }
 .die-form .row + .row { margin-top: 8px; }

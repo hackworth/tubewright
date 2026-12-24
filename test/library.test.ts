@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { planBends } from '../src/core/bending'
 import { LIBRARY, makeBender, makeDie } from '../src/core/library'
-import { closestDie, type Die } from '../src/core/tooling'
+import { closestDie, type Die, plainDie, starterTooling, tidyTooling } from '../src/core/tooling'
 import { markNote } from '../src/out/sheets'
 import { DEG } from './helpers'
 
@@ -100,5 +100,25 @@ describe('die library', () => {
     expect(markNote(die('rogue-m605', '1 3/4"', 4.5), u)).toBe('Line each mark up with the front face of the clamp block. It is 5.250" before the start of its bend.')
     expect(markNote(die('jd2-32', '1 3/4"', 6.5), u)).toMatch(/^Marks are where each bend starts\. No mark offset/)
     expect(markNote({ ...die('jd2-32', '1 3/4"', 6.5), markOffset: -0.75 * inch, estimated: [] }, u)).toBe('Each mark is 0.750" before the start of its bend.')
+  })
+})
+
+describe('saved tooling', () => {
+  const start = starterTooling()
+  const old = { ...start, benders: [{ ...start.benders[0]!, name: 'My bender' }] }
+  const blank = (id: string) => ({ id, name: 'New bender', maxOd: 50.8, dies: [] })
+
+  test('renames the example and drops blank benders', () => {
+    const t = tidyTooling({ benders: [...old.benders, blank('a'), blank('b')], activeId: 'b' })
+    expect(t.benders.map((b) => b.name)).toEqual(['Example'])
+    expect(t.activeId).toBe('start')
+  })
+
+  test('leaves benders someone has worked on alone', () => {
+    const tested = { ...old, benders: [{ ...old.benders[0]!, dies: [{ ...old.benders[0]!.dies[0]!, tested: true }] }] }
+    expect(tidyTooling(tested).benders[0]!.name).toBe('My bender')
+    const mine = { benders: [...old.benders, { ...blank('m'), dies: [plainDie(1.75, 6)] }, { ...blank('n'), name: 'Hossfeld' }], activeId: 'm' }
+    expect(tidyTooling(mine).benders.map((b) => b.name)).toEqual(['Example', 'New bender', 'Hossfeld'])
+    expect(tidyTooling(mine).activeId).toBe('m')
   })
 })

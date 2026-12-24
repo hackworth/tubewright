@@ -6,9 +6,9 @@ import { cutListCsv } from '../out/csv'
 import { bundle, safeName } from '../out/bundle'
 import { toPdf, toSvg } from '../out/drawing'
 import { packet, type Section } from '../out/sheets'
-import { DiePicker } from './DiePicker'
+import { DiePicker, OtherBender } from './DiePicker'
 import { Choice, Dialog, LengthInput, NumberInput, Row, TextInput } from './inputs'
-import { download, emptyBender, projectFile, useApp } from './store'
+import { download, projectFile, useApp } from './store'
 
 // ---- bender and dies -------------------------------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ export function ToolingDialog(): React.JSX.Element {
   const show = useApp((s) => s.show)
   const [open, setOpen] = useState(useApp.getState().editDie)
   const [error, setError] = useState<string>()
-  const [picking, setPicking] = useState<'bender' | 'dies'>()
+  const [picking, setPicking] = useState<'bender' | 'dies' | 'other'>()
   const bender = activeBender(tooling)
   const model = LIBRARY.find((m) => m.id === bender?.model)
 
@@ -33,9 +33,10 @@ export function ToolingDialog(): React.JSX.Element {
     change({ ...bender, dies: [...bender.dies, die] })
     setOpen(die.id)
   }
-  const addBender = (): void => {
-    const b = emptyBender()
+  const addBender = (b: Bender): void => {
     setTooling({ benders: [...tooling.benders, b], activeId: b.id })
+    setPicking(undefined)
+    setOpen(undefined)
   }
   const load = async (f: File): Promise<void> => {
     try {
@@ -65,45 +66,48 @@ export function ToolingDialog(): React.JSX.Element {
         </>
       }
     >
-      <div className="bender">
-        <label>
-          Bender
-          <select value={bender?.id ?? ''} onChange={(e) => setTooling({ ...tooling, activeId: e.target.value })}>
-            {tooling.benders.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {bender && (
-          <>
-            <label>
-              Name
-              <TextInput value={bender.name} onChange={(name) => change({ ...bender, name })} />
-            </label>
-            <label>
-              Largest tube
-              <LengthInput value={bender.maxOd} units={units} min={1} onChange={(maxOd) => change({ ...bender, maxOd })} />
-            </label>
-          </>
-        )}
-        <button onClick={() => setPicking('bender')}>Add a JD2, Rogue Fab or Pro-Tools bender</button>
-        <button onClick={addBender}>Add another make</button>
-        {bender && tooling.benders.length > 1 && (
-          <button
-            className="quiet"
-            onClick={() => {
-              const benders = tooling.benders.filter((b) => b.id !== bender.id)
-              setTooling({ benders, activeId: benders[0]!.id })
-            }}
-          >
-            Remove {bender.name}
-          </button>
-        )}
-      </div>
+      {!picking && (
+        <div className="bender">
+          <label>
+            Bender
+            <select value={bender?.id ?? ''} onChange={(e) => setTooling({ ...tooling, activeId: e.target.value })}>
+              {tooling.benders.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {bender && (
+            <>
+              <label>
+                Name
+                <TextInput value={bender.name} onChange={(name) => change({ ...bender, name })} />
+              </label>
+              <label>
+                Largest tube
+                <LengthInput value={bender.maxOd} units={units} min={1} onChange={(maxOd) => change({ ...bender, maxOd })} />
+              </label>
+            </>
+          )}
+          <button onClick={() => setPicking('bender')}>Add a JD2, Rogue Fab or Pro-Tools bender</button>
+          <button onClick={() => setPicking('other')}>Add another make</button>
+          {bender && tooling.benders.length > 1 && (
+            <button
+              className="quiet"
+              onClick={() => {
+                const benders = tooling.benders.filter((b) => b.id !== bender.id)
+                setTooling({ benders, activeId: benders[0]!.id })
+              }}
+            >
+              Remove {bender.name}
+            </button>
+          )}
+        </div>
+      )}
 
-      {picking && (
+      {picking === 'other' && <OtherBender units={units} onAdd={addBender} onCancel={() => setPicking(undefined)} />}
+      {(picking === 'bender' || picking === 'dies') && (
         <DiePicker
           key={picking}
           model={picking === 'dies' ? bender?.model : undefined}
@@ -111,10 +115,7 @@ export function ToolingDialog(): React.JSX.Element {
           onCancel={() => setPicking(undefined)}
           onAdd={(model, dies) => {
             if (picking === 'dies' && bender) change({ ...bender, dies: [...bender.dies, ...dies] })
-            else {
-              const b = makeBender(model, dies)
-              setTooling({ benders: [...tooling.benders, b], activeId: b.id })
-            }
+            else addBender(makeBender(model, dies))
             setPicking(undefined)
           }}
         />
@@ -151,7 +152,10 @@ export function ToolingDialog(): React.JSX.Element {
             <button onClick={() => addDie()}>{model ? 'Add a custom die' : 'Add die'}</button>
           </div>
           <p className="note">
-            {model?.note ?? 'The dies you start with use common sizes with estimated clamp lengths.'} Put in your own numbers, or
+            {model?.note ??
+              (bender.id === 'start'
+                ? 'This example uses common die sizes with estimated clamp lengths. Add your own bender above.'
+                : 'Clamp and tail lengths are estimates until you change them.')} Put in your own numbers, or
             make one test bend per die and let the calculator work out stretch and springback.
           </p>
         </>

@@ -60,9 +60,12 @@ export const activeBender = (t: Tooling): Bender | undefined => t.benders.find((
 export const newId = (): string => Math.random().toString(36).slice(2, 10)
 
 const inch = 25.4
-const starter = (od: number, clr: number): Die => ({
-  id: `start-${od}-${clr}`,
-  name: `${od}" × ${clr}" CLR`,
+const short = (n: number): number => Number(n.toFixed(3))
+const starter = (od: number, clr: number): Die => plainDie(od, clr, `start-${od}-${clr}`)
+/** A die nobody has published numbers for. Sizes in inches. */
+export const plainDie = (od: number, clr: number, id = newId()): Die => ({
+  id,
+  name: `${short(od)}" × ${short(clr)}" CLR`,
   od: od * inch,
   clr: clr * inch,
   maxAngle: 180,
@@ -84,12 +87,21 @@ export const starterTooling = (): Tooling => ({
   benders: [
     {
       id: 'start',
-      name: 'My bender',
+      name: 'Example',
       maxOd: 2 * inch,
       dies: [starter(1, 3), starter(1.25, 4), starter(1.5, 4.5), starter(1.5, 6), starter(1.75, 4.5), starter(1.75, 6), starter(2, 6)],
     },
   ],
 })
+
+/** Tidy tooling saved by an older version: the example's old name, and blank benders a broken button left behind. */
+export function tidyTooling(t: Tooling): Tooling {
+  const untouched = (b: Bender): boolean => b.id === 'start' && b.name === 'My bender' && b.dies.every((d) => !d.tested && d.id.startsWith('start-'))
+  const named = t.benders.map((b) => (untouched(b) ? { ...b, name: 'Example' } : b))
+  const kept = named.filter((b) => b.dies.length || b.name !== 'New bender')
+  const benders = kept.length ? kept : starterTooling().benders
+  return { benders, activeId: benders.some((b) => b.id === t.activeId) ? t.activeId : benders[0]!.id }
+}
 
 /** What to bend to so the tube relaxes to `angle`. Straight lines between the test bends, starting at zero. */
 export function bendTo(die: Die, angle: number): number {

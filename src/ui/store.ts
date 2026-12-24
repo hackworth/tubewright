@@ -11,7 +11,7 @@ import {
   type TubeSetting,
 } from '../core/project'
 import type { Import, ImportedTube } from '../core/step/import'
-import { type Bender, newId, starterTooling, type Tooling } from '../core/tooling'
+import { starterTooling, tidyTooling, type Tooling } from '../core/tooling'
 import { load, save } from './storage'
 
 export interface Project extends Import {
@@ -133,7 +133,7 @@ export const useApp = create<State>((set, get) => {
   void load<{ project?: Project; settings: Settings; tooling: Tooling }>('state').then((s) => {
     try {
       if (s && !get().project)
-        update({ project: s.project, settings: { ...defaultSettings(), ...s.settings }, tooling: s.tooling ?? starterTooling() })
+        update({ project: s.project, settings: { ...defaultSettings(), ...s.settings }, tooling: s.tooling ? tidyTooling(s.tooling) : starterTooling() })
     } catch {
       // Saved by an older version in a shape this one cannot use. Start fresh.
       set({ project: undefined, derived: undefined })
@@ -225,7 +225,6 @@ export function projectFile(): string {
   )
 }
 
-export const emptyBender = (): Bender => ({ id: newId(), name: 'New bender', maxOd: 50.8, dies: [] })
 
 export function download(name: string, data: BlobPart, type: string): void {
   const url = URL.createObjectURL(new Blob([data], { type }))
