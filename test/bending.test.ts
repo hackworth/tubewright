@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { planBends } from '../src/core/bending'
+import { planBends as plan, type PlanInput } from '../src/core/bending'
 import { endFrame, nodes, pathLength, refit, reversePath, segments, type TubePath } from '../src/core/path'
 import { nest } from '../src/core/nest'
 import { defaultSettings, derive, looksImperial, samePart } from '../src/core/project'
@@ -10,6 +10,8 @@ import { DEG, load } from './helpers'
 const die = (over: Partial<Die> = {}): Die => ({
   id: 'd', name: 'Test die', od: 40, clr: 120, maxAngle: 120, grip: 60, tail: 100, markOffset: 0, stretch: 0, spring: [], tested: true, ...over,
 })
+type OneDie = Omit<PlanInput, 'dies'> & { die: Die | undefined }
+const planBends = ({ die: d, ...i }: OneDie) => plan({ ...i, dies: d && i.path.bends.map(() => d) })
 const path: TubePath = {
   origin: [10, 20, 30],
   dir: [1, 0, 0],

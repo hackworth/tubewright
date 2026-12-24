@@ -143,6 +143,8 @@ function bendSheet(c: Ctx, group: Group): Page {
   const [width, height] = PAPER[c.settings.paper]
   const pen = new Pen()
   const inner = width - 2 * MARGIN
+  const dies = [...new Set(part.dies)]
+  const several = dies.length > 1
   const others = group.ids.slice(1).map((id) => nameOf(c, id))
   header(pen, width, part.name, `Make ${group.ids.length}`, c.project)
 
@@ -152,7 +154,7 @@ function bendSheet(c: Ctx, group: Group): Page {
     ['Cut length', length(part.plan.cut, u)],
     ...(part.plan.steps.length
       ? ([
-          ['Die', part.die ? part.die.name : 'No match'],
+          several ? ['Dies', `${dies.length}, see below`] : ['Die', dies[0]?.name ?? 'No match'],
           ['Finished length', length(part.plan.finished, u)],
         ] as [string, string][])
       : []),
@@ -177,8 +179,8 @@ function bendSheet(c: Ctx, group: Group): Page {
   picture(pen, part, MARGIN, y, inner, picH)
   y += picH + 4
 
-  if (part.plan.steps.length && !part.die) {
-    pen.text(MARGIN, y, 'No bend instructions, because no die matches this tube.', 3.8, { bold: true })
+  if (part.plan.steps.length && !part.dies) {
+    pen.text(MARGIN, y, part.radii.some((g) => g.die) ? 'No bend instructions, because there is no die for some of these bends.' : 'No bend instructions, because no die matches this tube.', 3.8, { bold: true })
     y += 4
   } else if (part.plan.steps.length) {
     const from = part.plan.fromB ? 'B' : 'A'
@@ -202,10 +204,14 @@ function bendSheet(c: Ctx, group: Group): Page {
     y += 28
 
     pen.text(MARGIN, y, `Measure every mark from end ${from}. Load the tube with end ${from} forward.`, 3.4, { bold: true })
-    if (part.die) for (const l of wrap(markNote(part.die, u), 3.2, inner)) pen.text(MARGIN, (y += 4.4), l, 3.2)
+    // Dies can start their bends in different places, so each one says how to use its marks.
+    const said = new Set(dies.map((d) => markNote(d, u)))
+    for (const text of said.size > 1 ? dies.map((d) => `${size(d.clr, u)} CLR die: ${markNote(d, u)}`) : said)
+      for (const l of wrap(text, 3.2, inner)) pen.text(MARGIN, (y += 4.4), l, 3.2)
     y += 4
-    const cols = [0, 0.09, 0.29, 0.5, 0.7, 0.87].map((f) => MARGIN + inner * f)
-    const head = ['Bend', 'Mark at', 'Turn tube', 'Around the tube', 'Bend to', 'Finished']
+    const cols = (several ? [0, 0.08, 0.24, 0.42, 0.62, 0.78, 0.9] : [0, 0.09, 0.29, 0.5, 0.7, 0.87]).map((f) => MARGIN + inner * f)
+    const head = ['Bend', ...(several ? ['Die'] : []), 'Mark at', 'Turn tube', 'Around the tube', 'Bend to', 'Finished']
+    const bold = several ? [0, 2, 5] : [0, 1, 4]
     head.forEach((h, i) => pen.text(cols[i]!, y + 4, h, 2.9, { gray: 0.4 }))
     y += 6
     pen.line(MARGIN, y, width - MARGIN, y, { width: 0.3 })
@@ -214,13 +220,17 @@ function bendSheet(c: Ctx, group: Group): Page {
       const turned = Math.abs(s.rotate) < 0.05
       const cells = [
         `${i + 1}`,
+        ...(several ? [`${size(s.clr, u)} CLR`] : []),
         length(s.mark, u),
         turned ? (i ? 'No turn' : 'Start') : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'clockwise' : 'counter-cw'}`,
         turned ? '-' : girth((Math.PI * part.od * Math.abs(s.rotate)) / 360, u),
         degrees(s.bendTo),
         degrees(s.angle),
       ]
-      cells.forEach((t, k) => pen.text(cols[k]!, y, t, k === 4 || k === 1 ? 4 : 3.6, { bold: k === 0 || k === 1 || k === 4 }))
+      cells.forEach((t, k) => pen.text(cols[k]!, y, t, k && bold.includes(k) ? 4 : 3.6, {
+        // A die that differs from the one before stands out, because that is when to stop and change it.
+        bold: bold.includes(k) || (several && k === 1 && i > 0 && s.die !== steps[i - 1]!.die),
+      }))
       pen.line(MARGIN, y + 2.2, width - MARGIN, y + 2.2, { width: 0.12, gray: 0.6 })
     })
     y += 7

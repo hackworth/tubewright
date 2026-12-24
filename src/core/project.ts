@@ -21,7 +21,7 @@ import { type Contact, type Crossing, findContacts, findCrossings, type Member, 
 import { type Bar, nest, type Piece } from './nest'
 import { pathLength, refit, type Seg, segments, type TubePath } from './path'
 import type { ImportedTube } from './step/import'
-import { activeBender, type Die, matchingDies, type Tooling } from './tooling'
+import { activeBender, type Die, radiusGroups, type RadiusGroup, type Tooling } from './tooling'
 import { angleAbout, DEG, dot, lerp, mul, reject, unit } from './vec'
 
 /** `drawn` uses the notch that was cut in the CAD model. */
@@ -43,8 +43,8 @@ export interface TubeSetting {
   name?: string
   /** Wall thickness, when the model does not say or the stock differs. */
   wall?: number
-  /** A die id, for when more than one matches the drawn radius. Ignored if it does not match. */
-  die?: string
+  /** Ids of dies picked by hand, for when more than one matches a radius. One that does not match is ignored. */
+  dies?: string[]
   a: EndSetting
   b: EndSetting
 }
@@ -130,9 +130,10 @@ export interface Part {
   wall: number | null
   path: TubePath
   segs: Seg[]
-  die?: Die
-  /** Radius in the drawing, if the die changed it. */
-  drawnClr?: number
+  /** One for each bend from end A. Undefined if the rack is missing any of them. */
+  dies?: Die[]
+  /** The bends by the radius they were drawn at. */
+  radii: RadiusGroup[]
   a: PartEnd
   b: PartEnd
   plan: BendPlan
@@ -194,8 +195,8 @@ interface Work extends Member {
   setting: TubeSetting
   tube: ImportedTube
   wall: number | null
-  die?: Die
-  drawnClr?: number
+  dies?: Die[]
+  radii: RadiusGroup[]
   key: string
 }
 
@@ -266,17 +267,11 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
   for (const tube of tubes) {
     const setting = perTube[tube.id] ?? defaultTube()
     let path = tube.path
-    let die: Die | undefined
-    let drawnClr: number | undefined
-    if (path.bends.length) {
-      const dies = matchingDies(bender, tube.od, path.bends.map((b) => b.clr), isFreeform(tube))
-      die = dies.find((d) => d.id === setting.die) ?? dies[0]
-      if (die) {
-        const clr = die.clr
-        const off = path.bends.reduce((m, b) => (Math.abs(b.clr - clr) > Math.abs(m - clr) ? b.clr : m), clr)
-        if (Math.abs(off - clr) > 0.25) drawnClr = off
-        path = refit(path, clr)
-      }
+    const radii = radiusGroups(bender, tube.od, path.bends.map((b) => b.clr), isFreeform(tube), setting.dies)
+    let dies: Die[] | undefined
+    if (path.bends.length && radii.every((g) => g.die)) {
+      dies = path.bends.map((_, i) => radii.find((g) => g.bends.includes(i))!.die!)
+      path = refit(path, dies.map((d) => d.clr))
     }
     const key = [path.origin, path.dir, path.normal].flat().concat(path.straights, path.bends.flatMap((b) => [b.angle, b.rot, b.clr]))
     work.push({
@@ -286,8 +281,8 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       wall: setting.wall ?? tube.wall,
       setting,
       tube,
-      die,
-      drawnClr,
+      dies,
+      radii,
       key: `${tube.od},${key.map((n) => n.toFixed(5)).join()}`,
     })
   }
@@ -456,7 +451,8 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       wall: w.wall,
       longA: a.profile.max,
       longB: b.profile.max,
-      die: w.die,
+      dies: w.dies,
+      radii: w.radii,
       bender,
       freeform: isFreeform(w.tube),
     })
@@ -469,14 +465,17 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
         text: 'Drawn as a freeform curve. Replaced with round bends that stray up to {0} from the drawing.',
         lengths: [w.tube.deviation],
       })
-    if (w.drawnClr !== undefined && w.die)
-      checks.push({
-        level: 'info',
-        text: 'Drawn at {0:size} CLR, worked out for your {1:size} die. The ends and corner points have not moved.',
-        lengths: [w.drawnClr, w.die.clr],
-      })
-    if (w.die && !w.die.tested)
-      checks.push({ level: 'info', text: `The numbers for ${w.die.name} have not been checked with a test bend.` })
+    for (const die of new Set(w.dies)) {
+      const drawn = w.tube.path.bends.filter((_, i) => w.dies![i] === die).map((b) => b.clr)
+      const off = drawn.reduce((m, c) => (Math.abs(c - die.clr) > Math.abs(m - die.clr) ? c : m), die.clr)
+      if (Math.abs(off - die.clr) > 0.25)
+        checks.push({
+          level: 'info',
+          text: 'Drawn at {0:size} CLR, worked out for your {1:size} die. The ends and corner points have not moved.',
+          lengths: [off, die.clr],
+        })
+      if (!die.tested) checks.push({ level: 'info', text: `The numbers for ${die.name} have not been checked with a test bend.` })
+    }
 
     const area = w.wall ? Math.PI * w.wall * (w.od - w.wall) : (Math.PI * w.od * w.od) / 4
     parts.set(w.id, {
@@ -487,8 +486,8 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       wall: w.wall,
       path: w.path,
       segs,
-      die: w.die,
-      drawnClr: w.drawnClr,
+      dies: w.dies,
+      radii: w.radii,
       a,
       b,
       plan,
@@ -557,7 +556,7 @@ const sampler =
  * one is the mirror image of the other.
  */
 export function samePart(p: Part, q: Part, mirror = false): boolean {
-  if (Math.abs(p.od - q.od) > 0.05 || Math.abs((p.wall ?? 0) - (q.wall ?? 0)) > 0.05 || p.die?.id !== q.die?.id) return false
+  if (Math.abs(p.od - q.od) > 0.05 || Math.abs((p.wall ?? 0) - (q.wall ?? 0)) > 0.05) return false
   if (p.path.bends.length !== q.path.bends.length) return false
   return same(p, q, false, mirror) || same(p, q, true, mirror)
 }
@@ -577,7 +576,8 @@ function same(p: Part, q: Part, reversed: boolean, mirror: boolean): boolean {
   const qb = reversed ? [...q.path.bends].reverse() : q.path.bends
   const turn = (i: number): number => (reversed ? q.path.bends[n - i]!.rot : q.path.bends[i]!.rot)
   for (let i = 0; i < n; i++) {
-    if (Math.abs(pb[i]!.angle - qb[i]!.angle) > SAME_ANGLE) return false
+    if (Math.abs(pb[i]!.angle - qb[i]!.angle) > SAME_ANGLE || Math.abs(pb[i]!.clr - qb[i]!.clr) > SAME) return false
+    if (p.dies?.[i]?.id !== q.dies?.[reversed ? n - 1 - i : i]?.id) return false
     const d = i ? pb[i]!.rot - (mirror ? -turn(i) : turn(i)) : 0
     if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > SAME_ANGLE) return false
   }

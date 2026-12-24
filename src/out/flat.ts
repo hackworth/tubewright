@@ -44,7 +44,7 @@ export function flatTube(part: Part): FlatTube {
     trimB: (plan.fromB ? plan.extraStart : plan.extraTail) > 0.05,
     referenceY: around,
     // Without a die there is nothing to line a mark up with.
-    bends: !part.die ? [] : clocks.map((c, i) => {
+    bends: !part.dies ? [] : clocks.map((c, i) => {
       const step = plan.steps[plan.fromB ? n - 1 - i : i]!
       const deg = (((c / DEG) % 360) + 360) % 360
       return { index: plan.fromB ? n - i : i + 1, mark: plan.fromB ? plan.cut - step.mark : step.mark, insideY: y(deg) }

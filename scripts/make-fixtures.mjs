@@ -25,14 +25,15 @@ const len = (a) => Math.hypot(...a)
 const unit = (a) => a.map((x) => x / len(a))
 const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0)
 
-/** Lines through the nodes, joined by arcs of radius `clr`. */
-function spine(nodes, clr) {
+/** Lines through the nodes, joined by arcs. `radii` is one radius for all of them, or a list with one each. */
+function spine(nodes, radii) {
   const edges = []
   let at = nodes[0]
   for (let i = 1; i < nodes.length - 1; i++) {
     const d1 = unit(sub(nodes[i], nodes[i - 1]))
     const d2 = unit(sub(nodes[i + 1], nodes[i]))
     const angle = Math.acos(dot(d1, d2))
+    const clr = Array.isArray(radii) ? radii[i - 1] : radii
     const t = clr * Math.tan(angle / 2)
     const p = add(nodes[i], d1, -t)
     const q = add(nodes[i], d2, t)
@@ -80,7 +81,7 @@ mkdirSync(join(root, 'test/fixtures'), { recursive: true })
     shapes.push(
       { name: `Down bar ${label}`, shape: tube([[0, 12, 46], [28, 13, 44.5], [46, 20, 16], [48, 20.5, 0]].map(m), main) },
       { name: `Sill ${label}`, shape: tube([[0, 25, 3], [47.625, 20.40625, 3]].map(m), main) },
-      { name: `Door bar ${label}`, shape: tube([[0, 25, 18], [14, 27, 11], [34, 25, 11], [46.5, 20.125, 12]].map(m), light) },
+      { name: `Door bar ${label}`, shape: tube([[0, 25, 18], [14, 27, 11], [34, 25, 11], [46.5, 20.125, 12]].map(m), { ...light, clr: [4.5, 6] }) },
       { name: `Rear brace ${label}`, shape: tube([[0, 19, 41.5], [-38, 19, 2]].map(m), light) },
       { name: `Hoop foot ${label}`, shape: r.makeBaseBox(4, 4, 0.1875).translate(0, 25 * s, -0.1875) },
       { name: `Front foot ${label}`, shape: r.makeBaseBox(4, 4, 0.1875).translate(48, 20.5 * s, -0.1875) },
@@ -116,6 +117,11 @@ mkdirSync(join(root, 'test/fixtures'), { recursive: true })
 // ---- a tube bent in three planes ---------------------------------------------------------------------------------------
 await save('test/fixtures/three-plane.step', [
   { name: 'Three plane', shape: tube([[0, 0, 0], [300, 0, 0], [300, 250, 0], [300, 250, 400], [100, 420, 500]], { od: 38.1, wall: 2.41, clr: 114.3 }) },
+])
+
+// ---- one tube bent on two dies ------------------------------------------------------------------------------------------
+await save('test/fixtures/two-radii.step', [
+  { name: 'Two radii', shape: tube([[0, 0, 0], [350, 0, 0], [350, 350, 0], [350, 350, 400], [100, 420, 600]], { od: 44.45, wall: 3.048, clr: [152.4, 114.3, 152.4] }) },
 ])
 
 // ---- solid bars, as people often draw them to keep a frame model light ---------------------------------------------------

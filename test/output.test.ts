@@ -66,7 +66,9 @@ describe('flat patterns are drawn from the outside, not mirrored', () => {
       if (s.kind !== 'arc') return
       const { u, d, p } = at(s, 0)
       const clock = Math.atan2(dot(sub(s.c, p), cross(d, u)), dot(sub(s.c, p), u))
-      expect(f.bends[i]!.insideY / f.around).toBeCloseTo(1 - (((clock / (2 * Math.PI)) % 1) + 1) % 1, 6)
+      // The top and bottom edges are the same line on the tube, so compare round the circle.
+      const off = f.bends[i]!.insideY / f.around + clock / (2 * Math.PI)
+      expect(off - Math.round(off)).toBeCloseTo(0, 6)
     })
   })
 })

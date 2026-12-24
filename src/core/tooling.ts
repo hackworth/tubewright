@@ -164,10 +164,37 @@ export function drawnRadius(clrs: number[], freeform = false): number | undefine
   return clrs.length && hi - mid <= clrSlack(mid, freeform) ? mid : undefined
 }
 
-/** Dies that can make a tube the way it was drawn: right size, and the same radius at every bend. Best one first. */
+/** Dies that can make all of these bends the way they were drawn: right tube size and right radius. Best one first. */
 export function matchingDies(bender: Bender | undefined, od: number, clrs: number[], freeform = false): Die[] {
   const worst = (d: Die): number => Math.max(...clrs.map((c) => Math.abs(c - d.clr)))
   return (bender?.dies ?? [])
     .filter((d) => fits(d, od) && clrs.every((c) => Math.abs(c - d.clr) <= clrSlack(d.clr, freeform)))
     .sort((a, b) => worst(a) - worst(b) || Number(b.tested) - Number(a.tested) || b.maxAngle - a.maxAngle)
+}
+
+/** The bends of one tube that were drawn at the same radius, so are made on the same die. */
+export interface RadiusGroup {
+  clr: number
+  /** Which bends, counting from 0 at end A. */
+  bends: number[]
+  /** Every die in the rack that would do, best first. */
+  options: Die[]
+  die: Die | undefined
+}
+
+/** Sort a tube's bends by radius and find a die for each. `prefer` holds the ids of dies picked by hand. */
+export function radiusGroups(bender: Bender | undefined, od: number, clrs: number[], freeform = false, prefer: string[] = []): RadiusGroup[] {
+  const groups: number[][] = []
+  for (const i of clrs.map((_, k) => k).sort((a, b) => clrs[a]! - clrs[b]!)) {
+    const last = groups[groups.length - 1]
+    if (last && drawnRadius([...last, i].map((k) => clrs[k]!), freeform) !== undefined) last.push(i)
+    else groups.push([i])
+  }
+  return groups
+    .map((bends) => {
+      const radii = bends.map((k) => clrs[k]!)
+      const options = matchingDies(bender, od, radii, freeform)
+      return { clr: drawnRadius(radii, freeform)!, bends: bends.sort((a, b) => a - b), options, die: options.find((d) => prefer.includes(d.id)) ?? options[0] }
+    })
+    .sort((a, b) => a.bends[0]! - b.bends[0]!)
 }

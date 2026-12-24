@@ -122,18 +122,19 @@ export function reversePath(path: TubePath): TubePath {
 const MAX_NODE_ANGLE = (170 * Math.PI) / 180
 
 /**
- * Rebuild a path with a different bend radius. The ends and the tangent intersections stay where they were drawn, so
+ * Rebuild a path with different bend radii, one for all or one for each bend. The ends and the tangent intersections stay where they were drawn, so
  * the straights absorb the change. A negative straight in the result means the new radius does not fit.
  */
-export function refit(path: TubePath, clr: number): TubePath {
+export function refit(path: TubePath, clrs: number | number[]): TubePath {
+  const to = (i: number): number => (typeof clrs === 'number' ? clrs : clrs[i]!)
   const straights = [...path.straights]
   path.bends.forEach((b, i) => {
     if (b.angle > MAX_NODE_ANGLE) return
-    const change = (clr - b.clr) * Math.tan(b.angle / 2)
+    const change = (to(i) - b.clr) * Math.tan(b.angle / 2)
     straights[i]! -= change
     straights[i + 1]! -= change
   })
-  return { ...path, straights, bends: path.bends.map((b) => ({ ...b, clr })) }
+  return { ...path, straights, bends: path.bends.map((b, i) => ({ ...b, clr: to(i) })) }
 }
 
 /** Distance from a point to a centerline. `extend` runs the two end straights on past the ends of the tube. */

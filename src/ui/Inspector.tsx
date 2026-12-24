@@ -1,8 +1,9 @@
+import { Fragment } from 'react'
 import type { EndId } from '../core/cope'
 import { checkText, degrees, length, section, size, weight } from '../core/format'
 import { libraryDie } from '../core/library'
-import { defaultTube, type EndMode, isFreeform, type Joint, type Part, type PartEnd } from '../core/project'
-import { activeBender, drawnRadius, matchingDies, plainDie } from '../core/tooling'
+import { defaultTube, type EndMode, type Joint, type Part, type PartEnd } from '../core/project'
+import { activeBender, plainDie } from '../core/tooling'
 import { partCsv } from '../out/csv'
 import { toPdf } from '../out/drawing'
 import { tubeDxf, wrapDxf } from '../out/dxf'
@@ -167,17 +168,14 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
   const set = project.perTube[part.id]
   const { plan } = part
   const bender = activeBender(tooling)
-  const drawn = project.tubes.find((t) => t.id === part.id)!
-  const radii = drawn.path.bends.map((b) => b.clr)
-  const dies = matchingDies(bender, part.od, radii, isFreeform(drawn))
-  const clr = drawnRadius(radii, isFreeform(drawn))
+  const several = part.radii.length > 1
   const own = { ...group, part }
   const file = safeName(part.name)
   const ctx = { project: project.name, settings, derived }
 
   // Asked for when someone does own the die and has not told us yet.
-  const addDie = (): void => {
-    if (!bender || clr === undefined) return
+  const addDie = (clr: number): void => {
+    if (!bender) return
     const die = libraryDie(bender, part.od, clr) ?? plainDie(part.od / 25.4, clr / 25.4)
     setTooling({ ...tooling, benders: tooling.benders.map((b) => (b === bender ? { ...b, dies: [...b.dies, die] } : b)) })
     show('tooling', die.id)
@@ -218,30 +216,39 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
       {plan.steps.length > 0 && (
         <section>
           <h3>Bends</h3>
-          <Row label="Die">
-            {dies.length > 1 ? (
-              <select value={part.die?.id} onChange={(e) => setTube(part.id, { die: e.target.value })} aria-label="Die">
-                {dies.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <b>{part.die?.name ?? 'No match'}</b>
-            )}
-          </Row>
-          {!part.die && clr !== undefined && (
-            <button onClick={addDie}>
-              I have a {size(part.od, settings)} × {size(clr, settings)} CLR die
-            </button>
-          )}
-          {part.die ? (
+          {part.radii.map((g) => (
+            <Fragment key={g.clr}>
+              <Row label={several ? `Die for ${size(g.clr, settings)} CLR` : 'Die'}>
+                {g.options.length > 1 ? (
+                  <select
+                    value={g.die?.id}
+                    onChange={(e) => setTube(part.id, { dies: [...(set?.dies ?? []).filter((id) => !g.options.some((d) => d.id === id)), e.target.value] })}
+                    aria-label={several ? `Die for ${size(g.clr, settings)} CLR` : 'Die'}
+                  >
+                    {g.options.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <b>{g.die?.name ?? 'No match'}</b>
+                )}
+              </Row>
+              {!g.die && (
+                <button onClick={() => addDie(g.clr)}>
+                  I have a {size(part.od, settings)} × {size(g.clr, settings)} CLR die
+                </button>
+              )}
+            </Fragment>
+          ))}
+          {part.dies ? (
             <>
               <table>
                 <thead>
                   <tr>
                     <th scope="col">Bend</th>
+                    {several && <th scope="col">CLR</th>}
                     <th scope="col">Mark at</th>
                     <th scope="col">Turn</th>
                     <th scope="col">Bend to</th>
@@ -251,6 +258,7 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
                   {plan.steps.map((s, i) => (
                     <tr key={i}>
                       <th scope="row">{i + 1}</th>
+                      {several && <td>{size(s.clr, settings)}</td>}
                       <td>{length(s.mark, settings)}</td>
                       <td>{Math.abs(s.rotate) < 0.05 ? '-' : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'cw' : 'ccw'}`}</td>
                       <td>{degrees(s.bendTo)}</td>
@@ -261,7 +269,7 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
               <p className="note">Measured from end {plan.fromB ? 'B' : 'A'}. Turns are seen looking down the tube from that end.</p>
             </>
           ) : (
-            <p className="note">There are no marks or angles until a die matches. Change the radius in CAD, or add the die if you own it.</p>
+            <p className="note">There are no marks or angles until {several ? 'every bend has a die that matches' : 'a die matches'}. Change the radius in CAD, or add the die if you own it.</p>
           )}
         </section>
       )}

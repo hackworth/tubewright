@@ -7,6 +7,8 @@ import { flatTube } from '../src/out/flat'
 import { markNote, packet } from '../src/out/sheets'
 import { defaultSettings, derive } from '../src/core/project'
 import { checkText } from '../src/core/format'
+import { endFrame, segments, type TubePath } from '../src/core/path'
+import { dist } from '../src/core/vec'
 import { DEG, load } from './helpers'
 
 const inch = 25.4
@@ -23,7 +25,7 @@ const plan = (d: Die, straights: number[], angles: number[], wall = 0.12) =>
       origin: [0, 0, 0], dir: [1, 0, 0], normal: [0, 1, 0], straights: straights.map((s) => s * inch),
       bends: angles.map((a) => ({ angle: a * DEG, rot: 0, clr: d.clr })),
     },
-    od: d.od, wall: wall * inch, longA: 0, longB: 0, die: d, bender: undefined,
+    od: d.od, wall: wall * inch, longA: 0, longB: 0, dies: angles.map(() => d), bender: undefined,
   })
 
 describe('die library', () => {
@@ -133,7 +135,7 @@ describe('only a matching die will do', () => {
   const { tubes } = load('public/demo-cage.step')
   const hoop = tubes.find((t) => t.name === 'Main hoop')!
   const fails = (t: typeof hoop, dies: Die[], die?: string) => {
-    const per = die ? { [t.id]: { a: { mode: 'auto' as const, targets: [], offset: 0 }, b: { mode: 'auto' as const, targets: [], offset: 0 }, die } } : {}
+    const per = die ? { [t.id]: { a: { mode: 'auto' as const, targets: [], offset: 0 }, b: { mode: 'auto' as const, targets: [], offset: 0 }, dies: [die] } } : {}
     const p = derive([t], per, defaultSettings(), rack(...dies)).parts.get(t.id)!
     return { p, text: p.checks.filter((c) => c.level === 'fail').map((c) => checkText(c, u)) }
   }
@@ -141,18 +143,18 @@ describe('only a matching die will do', () => {
 
   test('a nearby radius is not used, and the drawing is left as it was', () => {
     const { p, text } = fails(hoop, [plainDie(1.75, 5.5), plainDie(1.75, 6.5), plainDie(1.5, 6)])
-    expect(p.die).toBeUndefined()
+    expect(p.dies?.[0]).toBeUndefined()
     expect(p.path).toEqual(hoop.path)
     expect(text).toEqual(['Drawn at 6" CLR, and you have no 1 3/4" die with that radius. You have 5 1/2" and 6 1/2".'])
-    expect(fails(hoop, [plainDie(1.75, 6)])).toMatchObject({ text: [], p: { die: { name: '1 3/4" × 6" CLR' } } })
+    expect(fails(hoop, [plainDie(1.75, 6)])).toMatchObject({ text: [], p: { dies: Array(4).fill({ name: '1 3/4" × 6" CLR' }) } })
   })
 
   test('picking a die by hand does not get round it', () => {
     const [right, wrong] = [plainDie(1.75, 6), plainDie(1.75, 4.5)]
-    expect(fails(hoop, [wrong], wrong.id).p.die).toBeUndefined()
-    expect(fails(hoop, [wrong, right], wrong.id).p.die).toBe(right)
+    expect(fails(hoop, [wrong], wrong.id).p.dies?.[0]).toBeUndefined()
+    expect(fails(hoop, [wrong, right], wrong.id).p.dies?.[0]).toBe(right)
     const other = plainDie(1.75, 6)
-    expect(fails(hoop, [right, other], other.id).p.die).toBe(other)
+    expect(fails(hoop, [right, other], other.id).p.dies?.[0]).toBe(other)
   })
 
   test('gives no bend instructions without a die, anywhere', () => {
@@ -175,10 +177,11 @@ describe('only a matching die will do', () => {
     expect(matchingDies(rack(plainDie(1.75, 6)).benders[0], 44.45, [150])).toHaveLength(0)
   })
 
-  test('says so when one tube is drawn with two radii, even if there is a die for each', () => {
-    const { p, text } = fails(at(4.5, 6), [plainDie(1.75, 4.5), plainDie(1.75, 6)])
-    expect(p.die).toBeUndefined()
-    expect(text[0]).toBe('Drawn with bends from 4 1/2" to 6" CLR. Each tube is made on one die, so draw them all at the same radius.')
+  test('says which bends have no die when the others do', () => {
+    const { p, text } = fails(at(4.5, 6), [plainDie(1.75, 6)])
+    expect(p.dies).toBeUndefined()
+    expect(p.path).toEqual(at(4.5, 6).path)
+    expect(text).toEqual(['Bends 1 and 3 are drawn at 4 1/2" CLR, and you have no 1 3/4" die with that radius. You only have 6".'])
   })
 
   test('freeform bends match on their approximate radius', () => {
@@ -194,5 +197,84 @@ describe('only a matching die will do', () => {
     const b = makeBender(model('rogue-m605'), [])
     expect(libraryDie(b, 44.45, 152.4)).toMatchObject({ name: '1 3/4" × 6" CLR', markOffset: expect.closeTo(-152.4) })
     expect(libraryDie(b, 44.45, 5.5 * inch)).toBeUndefined()
+  })
+})
+
+describe('two radii on one tube', () => {
+  const [tube] = load('test/fixtures/two-radii.step').tubes
+  const [tight, wide] = [plainDie(1.75, 4.5), plainDie(1.75, 6)]
+  const set = { a: { mode: 'auto' as const, targets: [], offset: 0 }, b: { mode: 'auto' as const, targets: [], offset: 0 } }
+  const run = (dies: Die[], pick?: string[]) =>
+    derive([tube!], { [tube!.id]: { ...set, ...(pick ? { dies: pick } : {}) } }, defaultSettings(), { activeId: 'x', benders: [{ id: 'x', name: 'X', maxOd: 60, dies }] })
+  const only = (d: ReturnType<typeof run>) => [...d.parts.values()][0]!
+  const text = (d: ReturnType<typeof run>) =>
+    packet({ project: 'x', settings: defaultSettings(), derived: d }, d.groups, ['bends']).flatMap((p) => p.items.flatMap((i) => (i.kind === 'text' ? [i.text] : [])))
+
+  test('reads both radii and gives each bend its own die', () => {
+    const p = only(run([tight, wide]))
+    expect(p.path.bends.map((b) => Math.round((b.clr / inch) * 100) / 100)).toEqual([6, 4.5, 6])
+    expect(p.dies).toEqual([wide, tight, wide])
+    expect(p.plan.steps.map((s) => s.die)).toEqual(p.dies)
+    expect(p.checks.filter((c) => c.level === 'fail')).toEqual([])
+  })
+
+  test('bending a straight stick from the sheet makes the tube that was drawn', () => {
+    // Stretch and mark offsets that differ between the dies, so using the wrong one anywhere shows up.
+    const dies = [{ ...tight, stretch: 6, markOffset: -40 }, { ...wide, stretch: 2, markOffset: 15 }]
+    const p = only(run(dies))
+    let at = 0
+    const bends = p.plan.steps.map((s) => {
+      const d = dies.find((x) => Math.abs(x.clr - s.clr) < 0.01)!
+      const start = s.mark - d.markOffset
+      const straight = start - at
+      at = start + d.clr * s.angle * DEG * (1 - d.stretch / 100)
+      return { straight, angle: s.angle * DEG, rot: s.rotate * DEG, clr: d.clr }
+    })
+    const t = tube!.path
+    expect(p.plan.fromB).toBe(false)
+    expect(p.plan.extraStart + p.plan.extraTail).toBe(0)
+    const built: TubePath = { origin: t.origin, dir: t.dir, normal: t.normal, straights: [...bends.map((b) => b.straight), p.plan.cut - at], bends }
+    expect(dist(endFrame(segments(built)).p, endFrame(segments(t)).p)).toBeLessThan(0.02)
+  })
+
+  test('the room to clamp is judged by the die for the bend being made', () => {
+    const gap = Math.min(...tube!.path.straights.slice(1, -1))
+    const at = tube!.path.straights.indexOf(gap)
+    // Only the die for the bend after the short straight needs more than there is. Starting at the other end avoids it.
+    const next = tube!.path.bends[at]!.clr > 130 ? wide : tight
+    const other = next === wide ? tight : wide
+    const plan = only(run([{ ...next, grip: gap + 10, estimated: [] }, { ...other, grip: 20, estimated: [] }])).plan
+    const both = only(run([{ ...next, grip: gap + 10, estimated: [] }, { ...other, grip: gap + 10, estimated: [] }])).plan
+    expect(both.checks.some((c) => /between bends/.test(c.text) && /The 1 3\/4" × .* die needs/.test(c.text))).toBe(true)
+    expect(plan.checks.filter((c) => /between bends/.test(c.text)).length).toBeLessThanOrEqual(both.checks.filter((c) => /between bends/.test(c.text)).length)
+  })
+
+  test('starts from the end that leaves room to clamp', () => {
+    const p: TubePath = {
+      origin: [0, 0, 0], dir: [1, 0, 0], normal: [0, 1, 0], straights: [400, 60, 400],
+      bends: [{ angle: 45 * DEG, rot: 0, clr: tight.clr }, { angle: 45 * DEG, rot: 0, clr: wide.clr }],
+    }
+    const dies = (a: number, b: number) => [{ ...tight, grip: a, estimated: [] }, { ...wide, grip: b, estimated: [] }]
+    const go = (a: number, b: number) => planBends({ path: p, od: 44.45, wall: 3, longA: 0, longB: 0, dies: dies(a, b), bender: undefined })
+    const fails = (a: number, b: number) => go(a, b).checks.filter((c) => c.level === 'fail').length
+    // From A the clamp for the second bend, on the wide die, sits between them. From B it is the tight die's.
+    expect([go(100, 50).fromB, fails(100, 50)]).toEqual([false, 0])
+    expect([go(50, 100).fromB, fails(50, 100)]).toEqual([true, 0])
+    expect(fails(100, 100)).toBe(1)
+  })
+
+  test('the sheet and CSV name the die for each bend and how to use its marks', () => {
+    const d = run([{ ...tight, markOffset: -5.25 * inch }, { ...wide, markOffset: -6 * inch }])
+    const t = text(d)
+    expect(t.filter((x) => /^(4 1\/2|6)" CLR$/.test(x))).toEqual(['6" CLR', '4 1/2" CLR', '6" CLR'])
+    expect(t).toContain('6" CLR die: Each mark is 6" before the start of its bend.')
+    expect(t).toContain('4 1/2" CLR die: Each mark is 5 1/4" before the start of its bend.')
+    expect(partCsv(only(d), defaultSettings())).toMatch(/\r\n2,.*,4\.5,"1 3\/4"" × 4 1\/2"" CLR"\r\n/)
+    expect(cutListCsv(d, defaultSettings())).toMatch(/ \+ /)
+  })
+
+  test('a hand-picked die only changes the bends it matches', () => {
+    const spare = plainDie(1.75, 6)
+    expect(only(run([tight, wide, spare], [spare.id])).dies).toEqual([spare, tight, spare])
   })
 })
