@@ -58,7 +58,7 @@ npm run dev
 docker run -d --name tubewright --restart unless-stopped -p 8080:8080 ghcr.io/hackworth/tubewright:latest
 ```
 
-Then open http://localhost:8080. There is nothing to store on the server: projects are kept in your browser. While the image is private, first run `docker login ghcr.io` with your GitHub user name and a classic token that has the `read:packages` scope.
+Then open http://localhost:8080. There is nothing to store on the server: projects are kept in your browser.
 
 To build it yourself, run `docker build -t tubewright .`
 
