@@ -48,6 +48,16 @@ export function App(): React.JSX.Element {
       <header className="bar">
         <h1>Tubewright</h1>
         {s.project && <span className="file">{s.project.name}</span>}
+        {s.project && (
+          <button
+            className="quiet"
+            onClick={() => {
+              if (!Object.keys(s.project!.perTube).length || confirm('Close this project? Save it first from Print and export if you want to keep your changes.')) s.close()
+            }}
+          >
+            Close
+          </button>
+        )}
         <nav>
           <button onClick={() => pick.current?.click()}>Open</button>
           <button onClick={() => s.show('tooling')}>Bender and dies{bender ? `: ${bender.name}` : ''}</button>
@@ -122,7 +132,8 @@ function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
           <button className="primary" onClick={onOpen}>
             Open a STEP file
           </button>
-          <button onClick={() => void openDemo()}>Try the demo cage</button>
+          <button onClick={() => void openDemo('cage')}>Try the demo cage</button>
+          <button onClick={() => void openDemo('joint')}>Try a crowded joint</button>
         </div>
         <p className="muted">Your files are read in this browser and never uploaded.</p>
       </div>

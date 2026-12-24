@@ -6,6 +6,7 @@ import {
   derive,
   looksImperial,
   type EndSetting,
+  type Joint,
   type Settings,
   type TubeSetting,
 } from '../core/project'
@@ -27,6 +28,8 @@ interface State {
   hovered?: string
   busy?: string
   error?: string
+  /** Joint being looked at, pulled apart in the 3D view. */
+  joint?: string
   dialog?: 'tooling' | 'export' | 'settings'
   /** Die to have open when the tooling dialog appears. */
   editDie?: string
@@ -36,7 +39,11 @@ interface State {
   show: (dialog?: State['dialog'], editDie?: string) => void
   dismiss: () => void
   open: (file: File) => Promise<void>
-  openDemo: () => Promise<void>
+  openDemo: (which: 'cage' | 'joint') => Promise<void>
+  /** Look at a joint, or stop. */
+  lookAt: (joint?: string) => void
+  /** Set the order tubes are notched in at a joint. Without `ends`, go back to automatic. */
+  setOrder: (joint: Joint, ends?: Joint['ends']) => void
   close: () => void
   setTube: (id: string, change: Partial<TubeSetting>) => void
   setEnd: (id: string, end: 'a' | 'b', change: Partial<EndSetting>) => void
@@ -113,6 +120,7 @@ export const useApp = create<State>((set, get) => {
         project: { ...result, name: base, perTube: carryOver(get().project, base, result.tubes) },
         selected: undefined,
         hovered: undefined,
+        joint: undefined,
       })
       remember()
     } catch (e) {
@@ -137,7 +145,12 @@ export const useApp = create<State>((set, get) => {
     settings: defaultSettings(),
     tooling: starterTooling(),
     ready: false,
-    select: (selected) => set({ selected }),
+    select(selected) {
+      const { joint, derived } = get()
+      // Picking another tube in the same joint keeps it pulled apart.
+      const stay = derived?.joints.find((j) => j.id === joint)?.ends.some((e) => e.id === selected)
+      set({ selected, joint: stay ? joint : undefined })
+    },
     hover: (hovered) => set({ hovered }),
     show: (dialog, editDie) => set({ dialog, editDie }),
     dismiss: () => set({ error: undefined }),
@@ -147,7 +160,7 @@ export const useApp = create<State>((set, get) => {
           const s = JSON.parse(await file.text()) as SavedProject
           if (s.app !== 'tubewright' || !Array.isArray(s.project?.tubes)) throw new Error('That is not a Tubewright project file.')
           if (s.version > FILE_VERSION) throw new Error('That project was saved by a newer version of Tubewright.')
-          update({ project: s.project, settings: { ...defaultSettings(), ...s.settings }, selected: undefined, error: undefined })
+          update({ project: s.project, settings: { ...defaultSettings(), ...s.settings }, selected: undefined, joint: undefined, error: undefined })
           remember()
         } catch (e) {
           set({ error: e instanceof SyntaxError ? 'That is not a Tubewright project file.' : (e as Error).message })
@@ -160,12 +173,27 @@ export const useApp = create<State>((set, get) => {
       }
       await start(file.name, await file.arrayBuffer())
     },
-    async openDemo() {
-      const r = await fetch('./demo-cage.step')
-      await start('Demo cage.step', await r.arrayBuffer())
+    async openDemo(which) {
+      const r = await fetch(`./demo-${which}.step`)
+      await start(`Demo ${which}.step`, await r.arrayBuffer())
+    },
+    lookAt: (joint) => set({ joint }),
+    setOrder(joint, ends) {
+      const { project } = get()
+      if (!project) return
+      const perTube = { ...project.perTube }
+      for (const [i, e] of (ends ?? joint.ends).entries()) {
+        const tube = perTube[e.id] ?? defaultTube()
+        const { rank: _, ...end } = tube[e.end]
+        // Hand-picked notches would override the order. A miter or square cut is a different choice, so it stays.
+        const mode = end.mode === 'cope' || end.mode === 'drawn' ? 'auto' : end.mode
+        perTube[e.id] = { ...tube, [e.end]: ends ? { ...end, mode, rank: i } : end }
+      }
+      update({ project: { ...project, perTube } })
+      remember()
     },
     close() {
-      set({ project: undefined, derived: undefined, selected: undefined, dialog: undefined })
+      set({ project: undefined, derived: undefined, selected: undefined, joint: undefined, dialog: undefined })
       remember()
     },
     setTube(id, change) {

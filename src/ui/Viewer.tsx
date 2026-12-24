@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { nodes } from '../core/path'
-import type { Part } from '../core/project'
-import type { V3 } from '../core/vec'
+import type { Joint, Part } from '../core/project'
+import { mad, type V3 } from '../core/vec'
 import { cutLine, referenceLine, tubeMesh } from './mesh'
 import { useApp } from './store'
 
@@ -130,21 +130,28 @@ class Scene {
     this.scene.add(this.others)
   }
 
-  setLook(selected: string | undefined, hovered: string | undefined): void {
+  setLook(selected: string | undefined, hovered: string | undefined, joint?: Joint): void {
     this.paint = () => {
       const c = this.scheme.matches ? COLORS.dark : COLORS.light
       const part = selected ? this.tubes.get(selected)?.part : undefined
+      const inJoint = new Map(joint?.ends.map((e) => [e.id, e.end]))
+      const spread = joint ? 2.2 * Math.max(...joint.ends.map((e) => this.tubes.get(e.id)?.part.od ?? 0)) : 0
       const mates = new Set([...(part?.a.targets ?? []), ...(part?.b.targets ?? [])])
       for (const [id, t] of this.tubes) {
         const failed = !t.part.skipped && t.part.checks.some((k) => k.level === 'fail')
         // Fade what is in the way of the selected tube.
-        const opacity = id === selected || id === hovered ? 1 : part ? (mates.has(id) ? 0.55 : 0.2) : t.part.skipped ? 0.25 : 1
+        const moved = inJoint.get(id)
+        const out = moved && t.part[moved].frame.out
+        // Slide each tube back out of the joint, so its notch can be seen.
+        if (out) t.mesh.position.set(-out[0] * spread, -out[1] * spread, -out[2] * spread)
+        else t.mesh.position.set(0, 0, 0)
+        const opacity = joint ? (moved || joint.past.includes(id) ? 1 : 0.08) : id === selected || id === hovered ? 1 : part ? (mates.has(id) ? 0.55 : 0.2) : t.part.skipped ? 0.25 : 1
         t.mesh.material.transparent = opacity < 1
         t.mesh.material.depthWrite = opacity === 1
         t.mesh.material.opacity = opacity
         t.mesh.material.needsUpdate = true
         t.mesh.material.color.set(
-          id === selected ? c.pick : id === hovered ? c.hover : mates.has(id) ? c.mate : failed ? c.fail : part ? c.dim : c.tube,
+          id === selected ? c.pick : id === hovered ? c.hover : joint ? c.tube : mates.has(id) ? c.mate : failed ? c.fail : part ? c.dim : c.tube,
         )
       }
       if (this.others) (this.others.material as THREE.LineBasicMaterial).color.set(c.other)
@@ -153,20 +160,24 @@ class Scene {
       this.marks.clear()
       for (const l of this.labels) l.el.remove()
       this.labels = []
-      if (part) {
+      const label = (p: V3, text: string, kind: string): void => {
+        const el = document.createElement('div')
+        el.className = `tag ${kind}`
+        el.textContent = text
+        this.overlay.append(el)
+        this.labels.push({ at: new THREE.Vector3(...p), el })
+      }
+      joint?.ends.forEach((e, i) => {
+        const t = this.tubes.get(e.id)?.part
+        if (t) label(mad(t[e.end].frame.p, t[e.end].frame.out, -spread - 2.5 * t.od), `${i + 1}`, 'bend')
+      })
+      if (part && !joint) {
         const line = (pts: V3[], color: number): void => {
           const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)))
           this.marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color })))
         }
         line(referenceLine(part), c.scribe)
         for (const end of ['a', 'b'] as const) line(cutLine(part, end), c.cut)
-        const label = (p: V3, text: string, kind: string): void => {
-          const el = document.createElement('div')
-          el.className = `tag ${kind}`
-          el.textContent = text
-          this.overlay.append(el)
-          this.labels.push({ at: new THREE.Vector3(...p), el })
-        }
         const all = nodes(part.path)
         all.forEach((p, i) => {
           if (i === 0) label(p, 'A', 'end')
@@ -199,6 +210,20 @@ class Scene {
     this.draw()
   }
 
+  /** Move in on a joint, keeping the direction it is seen from. */
+  focus(joint: Joint): void {
+    const parts = joint.ends.flatMap((e) => this.tubes.get(e.id)?.part ?? [])
+    const first = joint.ends[0] && this.tubes.get(joint.ends[0].id)?.part[joint.ends[0].end].frame.p
+    if (!first) return
+    const reach = 6.5 * Math.max(...parts.map((p) => p.od))
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize()
+    this.controls.target.set(...first)
+    const half = Math.tan((this.camera.fov * Math.PI) / 360) * Math.min(1, this.camera.aspect)
+    this.camera.position.copy(this.controls.target).addScaledVector(dir, reach / Math.sin(Math.atan(half)))
+    this.controls.update()
+    this.draw()
+  }
+
   dispose(): void {
     this.watcher.disconnect()
     this.scheme.removeEventListener('change', this.repaint)
@@ -222,6 +247,8 @@ export function Viewer(): React.JSX.Element {
   const derived = useApp((s) => s.derived)
   const selected = useApp((s) => s.selected)
   const hovered = useApp((s) => s.hovered)
+  const jointId = useApp((s) => s.joint)
+  const joint = derived?.joints.find((j) => j.id === jointId)
   const select = useApp((s) => s.select)
   const hover = useApp((s) => s.hover)
 
@@ -245,7 +272,14 @@ export function Viewer(): React.JSX.Element {
     }
   }, [derived, project])
 
-  useEffect(() => scene.current?.setLook(selected, hovered), [derived, selected, hovered])
+  useEffect(() => scene.current?.setLook(selected, hovered, joint), [derived, selected, hovered, joint])
+
+  const jointRef = useRef(joint)
+  jointRef.current = joint
+  // Move the camera when a joint is opened, but not each time its order changes.
+  useEffect(() => {
+    if (jointRef.current) scene.current?.focus(jointRef.current)
+  }, [jointId])
 
   return (
     <div className="viewer" ref={host}>
@@ -254,7 +288,8 @@ export function Viewer(): React.JSX.Element {
         {selected && <button onClick={() => scene.current?.fit(selected)}>Zoom to tube</button>}
         <button onClick={() => scene.current?.fit()}>Fit all</button>
       </div>
-      {selected && (
+      {joint && <p className="viewer-key">Pulled apart to show the notches. Numbers are the order they are fitted in.</p>}
+      {selected && !joint && (
         <p className="viewer-key">
           The white line is the reference line: 0° for every bend and notch.
         </p>

@@ -201,6 +201,27 @@ describe('whole project', () => {
     for (const i of steps.filter((i) => end.profile.t[i]! < -0.01)) expect(Math.abs(calc.profile.t[i]! - end.profile.t[i]!)).toBeLessThan(0.05)
   })
 
+  test('can set aside the notches drawn in CAD', () => {
+    const cut = load('test/fixtures/cope-90.step').tubes
+    const modes = (cadNotches: boolean): string[] =>
+      [...derive(cut, {}, { ...defaultSettings(), cadNotches }, starterTooling()).parts.values()].flatMap((p) => [p.a.mode, p.b.mode]).filter((m) => m !== 'square')
+    expect(modes(true)).toEqual(['drawn'])
+    expect(modes(false)).toEqual(['cope'])
+  })
+
+  test('plain tubes get the same notch wherever their ends stop inside the joint', () => {
+    const cut = load('test/fixtures/cope-90.step').tubes
+    const lengths = [-29, -22, 0, 22].map((past) => {
+      const plain = cut.map((t) =>
+        t.name === 'Branch' ? { ...t, drawn: { a: null, b: null }, path: { ...t.path, straights: [t.path.straights[0]! + past] } } : t,
+      )
+      const p = [...derive(plain, {}, defaultSettings(), starterTooling()).parts.values()].find((x) => x.name === 'Branch')!
+      expect([p.a.mode, p.b.mode]).toContain('cope')
+      return p.plan.cut
+    })
+    for (const l of lengths) expect(l).toBeCloseTo(lengths[0]!, 4)
+  })
+
   test('reference line on a bent tube faces the inside of its first bend', () => {
     const p = byName('Main hoop')
     const arc = p.segs.find((s) => s.kind === 'arc')!

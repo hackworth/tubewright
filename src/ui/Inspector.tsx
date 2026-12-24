@@ -1,6 +1,6 @@
 import type { EndId } from '../core/cope'
 import { checkText, degrees, length, section, size, weight } from '../core/format'
-import { defaultTube, type EndMode, type Part, type PartEnd } from '../core/project'
+import { defaultTube, type EndMode, type Joint, type Part, type PartEnd } from '../core/project'
 import { activeBender, type Die, fits, newId } from '../core/tooling'
 import { partCsv } from '../out/csv'
 import { toPdf } from '../out/drawing'
@@ -88,6 +88,8 @@ function Overview(): React.JSX.Element {
         <LengthInput label="Saw cut width" value={settings.kerf} units={settings} onChange={(kerf) => setSettings({ kerf })} digits={3} />
       </Row>
 
+      <NotchSource />
+
       <h3>How notches are cut</h3>
       <Choice
         label="How notches are cut"
@@ -117,6 +119,37 @@ function Overview(): React.JSX.Element {
         </>
       )}
     </aside>
+  )
+}
+
+/** Says where the notches come from, because a finished-looking model hides that the app added them. */
+function NotchSource(): React.JSX.Element {
+  const derived = useApp((s) => s.derived)!
+  const settings = useApp((s) => s.settings)
+  const setSettings = useApp((s) => s.setSettings)
+  const ends = [...derived.parts.values()].flatMap((p) => [p.a, p.b])
+  const inCad = ends.filter((e) => e.hasDrawn).length
+  const here = ends.filter((e) => e.mode === 'cope' || e.mode === 'miter').length
+  const count = (n: number): string => `${n} ${n === 1 ? 'notch' : 'notches'}`
+  return (
+    <>
+      <h3>Where notches come from</h3>
+      {inCad > 0 && (
+        <Choice
+          label="Where notches come from"
+          value={settings.cadNotches ? 'cad' : 'here'}
+          onChange={(v) => setSettings({ cadNotches: v === 'cad' })}
+          options={[
+            { value: 'cad', label: 'Keep the CAD ones' },
+            { value: 'here', label: 'Work them all out here' },
+          ]}
+        />
+      )}
+      <p className="note">
+        {inCad > 0 ? `This model has ${count(inCad)} already cut in CAD. ` : 'This model has no notches of its own. '}
+        {here > 0 && `${count(here)} ${here === 1 ? 'was' : 'were'} worked out here. Click a tube to choose what each end is notched to, or to cut it square.`}
+      </p>
+    </>
   )
 }
 
@@ -287,7 +320,10 @@ function EndCard({ part, end }: { part: Part; end: EndId }): React.JSX.Element {
 
   return (
     <section>
-      <h3>End {label}</h3>
+      <h3>
+        End {label}
+        {e.mode !== 'square' && <small>{e.mode === 'drawn' ? 'Notch from CAD' : 'Notch worked out here'}</small>}
+      </h3>
       <Choice
         label={`End ${label}`}
         value={set.mode}
@@ -333,7 +369,75 @@ function EndCard({ part, end }: { part: Part; end: EndId }): React.JSX.Element {
         <p key={t}>{t}</p>
       ))}
       {e.mode !== 'square' && <Curve part={part} end={end} e={e} />}
+      {e.joint && <Order joint={e.joint} part={part} />}
     </section>
+  )
+}
+
+/** The tubes that end at one joint, in the order they are notched. */
+function Order({ joint, part }: { joint: Joint; part: Part }): React.JSX.Element {
+  const derived = useApp((s) => s.derived)!
+  const setOrder = useApp((s) => s.setOrder)
+  const lookAt = useApp((s) => s.lookAt)
+  const looking = useApp((s) => s.joint === joint.id)
+  const select = useApp((s) => s.select)
+  const hover = useApp((s) => s.hover)
+  const name = (id: string): string => derived.parts.get(id)!.name
+  const move = (i: number, by: number): void => {
+    const ends = [...joint.ends]
+    ends.splice(i + by, 0, ...ends.splice(i, 1))
+    setOrder(joint, ends)
+  }
+  const does = (e: Joint['ends'][number]): string => {
+    const p = derived.parts.get(e.id)![e.end]
+    if (p.mode === 'drawn') return 'As drawn in CAD'
+    if (p.mode === 'miter') return `Mitered to ${name(p.targets[0]!)}`
+    if (p.mode === 'cope') return `Notched to ${p.targets.map(name).join(', ')}`
+    return p.receives.length ? 'Runs through' : 'Cut square'
+  }
+  return (
+    <div className="order">
+      <h4>Order at this joint</h4>
+      <p className="note">Each tube is notched to the ones above it. Move a tube up to make it run through.</p>
+      <ol>
+        {joint.past.map((id) => (
+          <li key={id} onMouseEnter={() => hover(id)} onMouseLeave={() => hover(undefined)}>
+            <b />
+            <button className="quiet" onClick={() => select(id)}>
+              {name(id)}
+            </button>
+            <small>Carries on past the joint</small>
+          </li>
+        ))}
+        {joint.ends.map((e, i) => (
+          <li key={e.id + e.end} className={e.id === part.id ? 'this' : undefined} onMouseEnter={() => hover(e.id)} onMouseLeave={() => hover(undefined)}>
+            <b>{i + 1}</b>
+            <button className="quiet" onClick={() => select(e.id)}>
+              {name(e.id)}
+            </button>
+            <small>{does(e)}</small>
+            <span>
+              <button aria-label={`Move ${name(e.id)} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                ↑
+              </button>
+              <button aria-label={`Move ${name(e.id)} down`} disabled={i === joint.ends.length - 1} onClick={() => move(i, 1)}>
+                ↓
+              </button>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <div className="order-actions">
+        <button aria-pressed={looking} onClick={() => lookAt(looking ? undefined : joint.id)}>
+          {looking ? 'Put it back together' : 'Pull this joint apart'}
+        </button>
+        {joint.ordered && (
+          <button className="quiet" onClick={() => setOrder(joint)}>
+            Use automatic order
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 

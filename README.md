@@ -27,8 +27,9 @@ It runs entirely in the browser. Files are read on your computer and never uploa
 
 **Fits the ends**
 - Picks which tube runs through and which is notched at each joint. You can change any end to a notch, a miter or a square cut, and choose the tubes it fits to.
+- Where several tubes land on one spot, puts them in order and lets you change it. The joint can be pulled apart on screen to see each notch.
 - Notches to several tubes at once, to bends, off center, and with a weld gap.
-- Uses the notch from your CAD model if you already cut one.
+- Needs no notches in CAD. Draw plain tubes that run into each other and it works the notches out. If the model already has notches, you can keep them or have them worked out again.
 - Works out the cut for a square-to-the-wall process (plasma, laser, grinder) or for a hole saw.
 
 **Gives you**

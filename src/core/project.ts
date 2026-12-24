@@ -34,6 +34,8 @@ export interface EndSetting {
   targets: string[]
   /** For `square`: length to add past the drawn end. */
   offset: number
+  /** Place in the order at a joint where several tubes end. Lower goes first. Left out, the order is automatic. */
+  rank?: number
 }
 export interface TubeSetting {
   /** Leave it out of the cut list. Other tubes are still notched to it, because it is still part of the frame. */
@@ -54,6 +56,8 @@ export interface Settings {
   /** Show inches as fractions. */
   fractions: boolean
   gap: number
+  /** Keep notches that were already cut in the CAD model. Off, every notch is worked out here. */
+  cadNotches: boolean
   edge: WallEdge
   stock: number
   kerf: number
@@ -67,6 +71,7 @@ export const defaultSettings = (): Settings => ({
   autoUnits: true,
   fractions: false,
   gap: 0,
+  cadNotches: true,
   edge: 'fit',
   stock: 240 * 25.4,
   kerf: 3.2,
@@ -90,8 +95,21 @@ export interface SawSetup {
   clock: number
 }
 
+/** A spot where two or more tubes end. Each one is notched to those before it. */
+export interface Joint {
+  /** Stays the same when the order changes. */
+  id: string
+  /** Tubes that carry on past the joint, which everything here is notched to. */
+  past: string[]
+  /** In order. The first is notched only to the tubes in `past`. */
+  ends: { id: string; end: EndId }[]
+  /** The order was set by the user. */
+  ordered: boolean
+}
+
 export interface PartEnd {
   frame: EndFrame
+  joint?: Joint
   /** What was decided, after `auto` is resolved. */
   mode: Resolved
   /** The CAD model has its own notch here. */
@@ -142,8 +160,22 @@ export interface StockList {
 export interface Derived {
   parts: Map<string, Part>
   groups: Group[]
+  joints: Joint[]
   crossings: Crossing[]
   stock: StockList[]
+}
+
+/**
+ * How far a tube of radius `r` reaches along a tube of radius `R` that it lands on, from where the centerlines cross.
+ * A tube that leans outward, away from the end, reaches further than one that leans back over the tube.
+ */
+export function footprint(R: number, r: number, angle: number, leansOut: boolean): number {
+  let reach = 0
+  for (let i = 0; i <= 90; i += 3) {
+    const depth = Math.sqrt(Math.max(0, R * R - (r * Math.sin(i * DEG)) ** 2)) * (leansOut ? 1 : -1)
+    reach = Math.max(reach, (r * Math.cos(i * DEG) + depth * Math.cos(angle)) / Math.sin(angle))
+  }
+  return reach
 }
 
 // ---- cuts are the slow part, so remember them ------------------------------------------------------------------------
@@ -167,10 +199,47 @@ interface Work extends Member {
   key: string
 }
 
+/** Group the ends that meet each other, and put each group in order. */
+function findJoints(contacts: Contact[], byId: Map<string, Work>): Joint[] {
+  const meets = new Map<string, Contact[]>()
+  for (const c of contacts) if (c.mutual) meets.set(c.id + c.end, [...(meets.get(c.id + c.end) ?? []), c])
+  const seen = new Set<string>()
+  const out: Joint[] = []
+  for (const [start, [first]] of meets) {
+    if (seen.has(start)) continue
+    seen.add(start)
+    const ends: Joint['ends'] = [{ id: first!.id, end: first!.end }]
+    for (let i = 0; i < ends.length; i++)
+      for (const c of meets.get(ends[i]!.id + ends[i]!.end) ?? []) {
+        if (seen.has(c.target + c.mutual)) continue
+        seen.add(c.target + c.mutual)
+        ends.push({ id: c.target, end: c.mutual! })
+      }
+    const rank = (e: Joint['ends'][number]): number | undefined => byId.get(e.id)!.setting[e.end].rank
+    const id = ends.map((e) => e.id + e.end).sort()[0]!
+    ends.sort((a, b) => {
+      const d = (rank(a) ?? Infinity) - (rank(b) ?? Infinity)
+      return d || (a.id === b.id ? 0 : runsThrough(byId.get(a.id)!, byId.get(b.id)!) ? -1 : 1)
+    })
+    const here = new Set(ends.map((e) => e.id))
+    const past = new Set(contacts.filter((c) => !here.has(c.target) && ends.some((e) => e.id === c.id && e.end === c.end)).map((c) => c.target))
+    out.push({ id, past: [...past], ends, ordered: ends.some((e) => rank(e) !== undefined) })
+  }
+  return out
+}
+
 /** Which of an end's contacts it should be notched to when left on automatic. */
-function autoTargets(w: Work, end: EndId, contacts: Contact[], byId: Map<string, Work>): { mode: Resolved; targets: string[] } {
-  // Somebody has already decided how this joint goes together.
-  if (w.tube.drawn[end]) return { mode: 'drawn', targets: [] }
+function autoTargets(
+  w: Work,
+  end: EndId,
+  contacts: Contact[],
+  byId: Map<string, Work>,
+  place: Map<string, number>,
+  cadNotches: boolean,
+): { mode: Resolved; targets: string[] } {
+  // A notch in the CAD model already says how the joint goes together, unless the user has since put it in order.
+  const asDrawn = (o: Work, e: EndId): boolean => cadNotches && !!o.tube.drawn[e] && o.setting[e].rank === undefined
+  if (asDrawn(w, end)) return { mode: 'drawn', targets: [] }
   const targets: string[] = []
   for (const c of contacts) {
     const o = byId.get(c.target)!
@@ -178,9 +247,9 @@ function autoTargets(w: Work, end: EndId, contacts: Contact[], byId: Map<string,
       const theirs = o.setting[c.mutual]
       if (theirs.mode === 'miter' && theirs.targets.includes(w.id)) return { mode: 'miter', targets: [o.id] }
       if (theirs.mode === 'cope' && theirs.targets.includes(w.id)) continue
-      if (theirs.mode === 'drawn' || (theirs.mode === 'auto' && o.tube.drawn[c.mutual])) continue
+      if (theirs.mode === 'drawn' || (theirs.mode === 'auto' && asDrawn(o, c.mutual))) continue
       // An end the user has set to something else is not going to be notched to fit, so this one has to be.
-      if (theirs.mode === 'auto' && runsThrough(w, o)) continue
+      if (theirs.mode === 'auto' && place.get(w.id + end)! < place.get(o.id + c.mutual)!) continue
     }
     targets.push(o.id)
   }
@@ -227,6 +296,10 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
     contactsAt.set(k, [...(contactsAt.get(k) ?? []), c])
   }
 
+  const joints = findJoints(contacts, byId)
+  const place = new Map(joints.flatMap((j) => j.ends.map((e, i) => [e.id + e.end, i] as const)))
+  const jointAt = new Map(joints.flatMap((j) => j.ends.map((e) => [e.id + e.end, j] as const)))
+
   // Settle what every end does before cutting any of them, because each end needs to know about its neighbours.
   const plans = new Map<string, { mode: Resolved; targets: string[] }>()
   for (const w of work)
@@ -235,7 +308,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       const here = contactsAt.get(w.id + end) ?? []
       const can = (ids: string[]): string[] => ids.filter((id) => here.some((c) => c.target === id))
       let plan: { mode: Resolved; targets: string[] }
-      if (set.mode === 'auto') plan = autoTargets(w, end, here, byId)
+      if (set.mode === 'auto') plan = autoTargets(w, end, here, byId, place, settings.cadNotches)
       else if (set.mode === 'square' || set.mode === 'drawn') plan = { mode: set.mode, targets: [] }
       else plan = { mode: set.mode, targets: can(set.targets).slice(0, set.mode === 'miter' ? 1 : undefined) }
       if (!plan.targets.length && !(plan.mode === 'drawn' && w.tube.drawn[end])) plan.mode = 'square'
@@ -272,7 +345,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
         })
         .map((c) => c.id)
       const drawn = w.tube.drawn[end]
-      const base = { frame, contacts: here, receives, hasDrawn: !!drawn }
+      const base = { frame, joint: jointAt.get(w.id + end), contacts: here, receives, hasDrawn: !!drawn }
 
       if (plan.mode === 'square') {
         let offset = set.mode === 'square' ? set.offset : 0
@@ -280,9 +353,8 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
           for (const c of here) {
             // Running through a corner: carry on far enough to back up the whole of the tube that lands on it.
             if (!receives.includes(c.target)) continue
-            const sin = Math.sin(c.angle * DEG)
-            const need = c.t + byId.get(c.target)!.od / 2 / sin + (w.od / 2) * (Math.cos(c.angle * DEG) / sin)
-            offset = Math.max(offset, need)
+            const o = byId.get(c.target)!
+            offset = Math.max(offset, c.t + footprint(w.od / 2, o.od / 2, c.angle * DEG, dot(frame.out, endOf(o.path, c.mutual!).out) < 0))
           }
         return { ...base, mode: 'square', targets: [], profile: squareCut(offset) }
       }
@@ -348,6 +420,15 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       const targets = set.mode === 'auto' ? plan.targets.filter((_, i) => used[i]) : plan.targets
       const mate = byId.get(targets[0]!)!
       const saw = targets.length === 1 ? sawFor(targets[0]!, profile) : undefined
+      for (const id of targets) {
+        const c = here.find((x) => x.target === id)!
+        const back = c.mutual && plans.get(id + c.mutual)!
+        if (back && back.mode === 'cope' && back.targets.includes(w.id))
+          checks.push({
+            level: 'warn',
+            text: `End ${label} is notched to ${byId.get(id)!.setting.name ?? byId.get(id)!.tube.name}, which is notched to this tube as well. That leaves a gap, so take one of them off.`,
+          })
+      }
       if (profile.swallowed)
         checks.push({ level: 'fail', text: `End ${label} starts inside ${mate.setting.name ?? mate.tube.name}. Check that joint in the CAD model.` })
       return { ...base, mode: 'cope', targets, profile, saw }
@@ -437,6 +518,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
   return {
     parts,
     groups,
+    joints,
     crossings,
     stock: [...stock.values()]
       .sort((x, y) => y.od - x.od || (y.wall ?? 0) - (x.wall ?? 0))

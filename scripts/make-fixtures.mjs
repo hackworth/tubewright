@@ -94,6 +94,25 @@ mkdirSync(join(root, 'test/fixtures'), { recursive: true })
   await save('public/demo-cage.step', shapes, 'inch')
 }
 
+// ---- demo: joints where several tubes land on the same spot, in inches --------------------------------------------------
+{
+  const chord = { od: 1.75, wall: 0.12 }
+  const brace = { od: 1.5, wall: 0.095 }
+  const light = { od: 1.25, wall: 0.065 }
+  const member = (name, a, b, size) => ({ name, shape: tube([a, b], size) })
+  await save('public/demo-joint.step', [
+    member('Chord', [-30, 0, 0], [30, 0, 0], chord),
+    // Four tubes meet at one point on the chord.
+    member('Post', [0, 0, 0], [0, 0, 24], brace),
+    member('Brace left', [0, 0, 0], [-20, 0, 24], brace),
+    member('Brace right', [0, 0, 0], [20, 0, 24], brace),
+    member('Outrigger', [0, 0, 0], [0, 20, 12], light),
+    member('Top rail', [-20, 0, 24], [20, 0, 24], brace),
+    // Three tubes meet at a free corner with nothing running through it.
+    member('Cross tube', [-20, 0, 24], [-20, 20, 24], brace),
+  ], 'inch')
+}
+
 // ---- a tube bent in three planes ---------------------------------------------------------------------------------------
 await save('test/fixtures/three-plane.step', [
   { name: 'Three plane', shape: tube([[0, 0, 0], [300, 0, 0], [300, 250, 0], [300, 250, 400], [100, 420, 500]], { od: 38.1, wall: 2.41, clr: 114.3 }) },
