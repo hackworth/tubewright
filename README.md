@@ -50,12 +50,15 @@ npm install
 npm run dev
 ```
 
-`npm run build` puts a static site in `dist/`, which any web server can host. Or use Docker:
+`npm run build` puts a static site in `dist/`, which any web server can host. Or run the image, which is built from every push to `main` for Intel/AMD and ARM:
 
 ```sh
-docker build -t tubewright .
-docker run -p 8080:8080 tubewright
+docker run -d --name tubewright --restart unless-stopped -p 8080:8080 ghcr.io/hackworth/tubewright:latest
 ```
+
+Then open http://localhost:8080. There is nothing to store on the server: projects are kept in your browser. While the image is private, first run `docker login ghcr.io` with your GitHub user name and a classic token that has the `read:packages` scope.
+
+To build it yourself, run `docker build -t tubewright .`
 
 ## How to read the numbers
 
