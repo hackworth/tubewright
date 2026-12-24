@@ -59,6 +59,9 @@ export function App(): React.JSX.Element {
           </button>
         )}
         <nav>
+          <a href="https://github.com/hackworth/tubewright" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
           <button onClick={() => pick.current?.click()}>Open</button>
           <button onClick={() => s.show('tooling')}>Bender and dies{bender ? `: ${bender.name}` : ''}</button>
           <button onClick={() => s.show('settings')}>Settings</button>

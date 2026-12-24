@@ -66,6 +66,8 @@ button.quiet:hover { color: var(--ink); text-decoration: underline; border-color
 .bar h1 { font-size: 19px; }
 .bar .file { color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .bar nav { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.bar nav a { align-self: center; padding: 0 8px; color: var(--soft); }
+.bar nav a:hover { color: var(--ink); }
 .alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; background: var(--warn-wash); color: var(--warn); }
 .alert[role='alert'] { background: var(--fail-wash); color: var(--fail); }
 .busy, .drop { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; background: color-mix(in srgb, var(--ground) 82%, transparent); z-index: 5; }
