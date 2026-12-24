@@ -16,6 +16,8 @@
   --ok: #27693f;
   color-scheme: light dark;
   font: 400 14px/1.45 Barlow, system-ui, sans-serif;
+  /* Barlow's space is narrow enough for 1 1/2 to pass for 11/2. */
+  word-spacing: 0.14em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: var(--ground);
@@ -43,7 +45,7 @@
 [hidden] { display: none !important; }
 ul { list-style: none; padding: 0; }
 h1, h2, h3, h4 { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; line-height: 1.2; text-wrap: balance; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select { font: inherit; word-spacing: inherit; color: inherit; }
 button, .button {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 5px;

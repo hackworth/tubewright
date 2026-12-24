@@ -1,4 +1,5 @@
 import data from './library.json'
+import { inchName } from './format'
 import type { Bender, Die, Guess } from './tooling'
 import { newId } from './tooling'
 
@@ -75,9 +76,9 @@ export const LIBRARY: Model[] = SPECS.map((s) => {
   return { id: s.id, maker: s.maker, name: s.name, source: s.source, note: s.note, sizes, maxOd: Math.max(...sizes.map((z) => z.od)) }
 })
 
-/** `6"` for an inch die and `165.1 mm` for a metric one, whatever the display is set to: it is what the die is called. */
+/** `5 1/2"` for an inch die and `165.1 mm` for a metric one, whatever the display is set to: it is what the die is called. */
 export const radiusLabel = (size: Size, clr: number): string =>
-  size.label.includes('mm') ? `${Number(clr.toFixed(1))} mm` : `${Number((clr / inch).toFixed(3))}"`
+  size.label.includes('mm') ? `${Number(clr.toFixed(1))} mm` : `${inchName(clr / inch)}"`
 
 export const dieName = (size: Size, die: number[]): string =>
   `${size.label.replace('mm', ' mm')} × ${radiusLabel(size, die[0]!)} CLR${die[1]! < 180 ? ` ${die[1]}°` : ''}`

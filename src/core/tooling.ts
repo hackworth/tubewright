@@ -1,3 +1,4 @@
+import { inchName } from './format'
 import { DEG } from './vec'
 
 /** One measured test bend: what the bender read, and what the tube actually came out at. Degrees. */
@@ -60,12 +61,11 @@ export const activeBender = (t: Tooling): Bender | undefined => t.benders.find((
 export const newId = (): string => Math.random().toString(36).slice(2, 10)
 
 const inch = 25.4
-const short = (n: number): number => Number(n.toFixed(3))
 const starter = (od: number, clr: number): Die => plainDie(od, clr, `start-${od}-${clr}`)
 /** A die nobody has published numbers for. Sizes in inches. */
 export const plainDie = (od: number, clr: number, id = newId()): Die => ({
   id,
-  name: `${short(od)}" × ${short(clr)}" CLR`,
+  name: `${inchName(od)}" × ${inchName(clr)}" CLR`,
   od: od * inch,
   clr: clr * inch,
   maxAngle: 180,

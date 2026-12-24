@@ -67,6 +67,7 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 
 ## How to read the numbers
 
+- **Lengths** are rounded to what a tape can show: 1/16 inch, or 1 mm. Settings has decimal inches. Templates, DXF files and the math behind them are not rounded.
 - **End A and end B** are marked in the 3D view and on every sheet. Each sheet says which end to measure from.
 - **Marks** are where each bend starts, plus your die's mark offset. Each sheet says what to line them up with. For a Rogue Fabrication die that is the front face of the clamp block.
 - **Turns** are clockwise or counter-clockwise looking down the tube from the end you measure from.

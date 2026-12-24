@@ -116,7 +116,7 @@ describe('bend plan', () => {
   test('says why a tube cannot be bent', () => {
     expect(fails({})).toEqual([])
     expect(fails({ die: undefined })[0]).toMatch(/No die/)
-    expect(fails({ die: die({ maxAngle: 80 }) })[0]).toMatch(/Bend 1 is 90.0°/)
+    expect(fails({ die: die({ maxAngle: 80 }) })[0]).toMatch(/Bend 1 is 90°/)
     expect(fails({ die: die({ grip: 151 }) }).join()).toMatch(/between bends 1 and 2/)
     expect(fails({ path: refit(path, 250), die: die({ clr: 250 }) }).join()).toMatch(/overlap|past the end/)
     expect(fails({ bender: { id: 'x', name: 'Small', maxOd: 30, dies: [] } })[0]).toMatch(/Too big for Small/)

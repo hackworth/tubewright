@@ -1,6 +1,6 @@
 import { nearestBendClock } from '../core/bending'
 import { ENDS, type EndId } from '../core/cope'
-import { checkText, degrees, length, section, size, type Units, weight } from '../core/format'
+import { checkText, degrees, girth, length, section, size, type Units, weight } from '../core/format'
 import { at, nodes } from '../core/path'
 import type { Derived, Group, Part, Settings } from '../core/project'
 import type { Die } from '../core/tooling'
@@ -216,7 +216,7 @@ function bendSheet(c: Ctx, group: Group): Page {
         `${i + 1}`,
         length(s.mark, u),
         turned ? (i ? 'No turn' : 'Start') : `${degrees(Math.abs(s.rotate))} ${s.rotate > 0 ? 'clockwise' : 'counter-cw'}`,
-        turned ? '-' : length((Math.PI * part.od * Math.abs(s.rotate)) / 360, u),
+        turned ? '-' : girth((Math.PI * part.od * Math.abs(s.rotate)) / 360, u),
         degrees(s.bendTo),
         degrees(s.angle),
       ]

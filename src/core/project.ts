@@ -53,8 +53,8 @@ export interface Settings {
   units: 'in' | 'mm'
   /** Pick inches or millimetres to suit each file, until the user chooses. */
   autoUnits: boolean
-  /** Show inches as fractions. */
-  fractions: boolean
+  /** Show inches as decimals and not tape fractions. */
+  decimals: boolean
   gap: number
   /** Keep notches that were already cut in the CAD model. Off, every notch is worked out here. */
   cadNotches: boolean
@@ -69,7 +69,7 @@ export interface Settings {
 export const defaultSettings = (): Settings => ({
   units: 'in',
   autoUnits: true,
-  fractions: false,
+  decimals: false,
   gap: 0,
   cadNotches: true,
   edge: 'fit',
@@ -472,7 +472,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
     if (w.drawnClr !== undefined && w.die)
       checks.push({
         level: 'info',
-        text: 'Drawn at {0} CLR, worked out for your {1} die. The ends and corner points have not moved.',
+        text: 'Drawn at {0:size} CLR, worked out for your {1:size} die. The ends and corner points have not moved.',
         lengths: [w.drawnClr, w.die.clr],
       })
     if (w.die && !w.die.tested)

@@ -12,7 +12,7 @@ const cell = (v: string | number): string => {
 export const csv = (rows: (string | number)[][]): string => rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
 
 export function cutListCsv(d: Derived, s: Settings): string {
-  const n = (mm: number): number => Number(toUnit(mm, s).toFixed(s.units === 'in' ? 4 : 2))
+  const n = (mm: number): number => Number(toUnit(mm, s).toFixed(s.units === 'in' ? 3 : 1))
   const u = s.units
   return csv([
     ['Part', 'Quantity', `OD (${u})`, `Wall (${u})`, `Cut length (${u})`, `Finished length (${u})`, 'Bends', 'Die', 'Steel weight each (kg)', 'Same as'],
@@ -36,7 +36,7 @@ export function cutListCsv(d: Derived, s: Settings): string {
 
 /** Bend steps, corner points and both notch curves for one part. */
 export function partCsv(part: Part, s: Settings): string {
-  const n = (mm: number): number => Number(toUnit(mm, s).toFixed(s.units === 'in' ? 4 : 2))
+  const n = (mm: number): number => Number(toUnit(mm, s).toFixed(s.units === 'in' ? 3 : 1))
   const u = s.units
   const rows: (string | number)[][] = [
     ['Part', part.name],

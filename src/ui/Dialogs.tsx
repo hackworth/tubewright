@@ -395,14 +395,14 @@ export function SettingsDialog(): React.JSX.Element {
         />
       </Row>
       {settings.units === 'in' && (
-        <Row label="Show inches as" help={`${length(314.325, { units: 'in', fractions: settings.fractions })} for example. Fractions round to 1/16.`}>
+        <Row label="Show inches as" help={`${length(314.325, settings)} for example. Templates and DXF files are always exact.`}>
           <Choice
             label="Show inches as"
-            value={settings.fractions ? 'f' : 'd'}
-            onChange={(v) => set({ fractions: v === 'f' })}
+            value={settings.decimals ? 'd' : 'f'}
+            onChange={(v) => set({ decimals: v === 'd' })}
             options={[
-              { value: 'd', label: 'Decimals' },
               { value: 'f', label: 'Fractions' },
+              { value: 'd', label: 'Decimals' },
             ]}
           />
         </Row>

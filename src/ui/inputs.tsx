@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { length, parseLength, toUnit, type Units } from '../core/format'
+import { inchName, parseLength, toUnit, type Units } from '../core/format'
 
 /** A length box. Takes `1 3/4`, `44mm` and so on, and puts the old value back if it cannot read what was typed. */
 export function LengthInput(p: {
@@ -11,8 +11,9 @@ export function LengthInput(p: {
   digits?: number
 }): React.JSX.Element {
   const show = (mm: number): string => {
-    if (p.units.units === 'in' && p.units.fractions && p.digits === undefined) return length(mm, p.units).replace('"', '')
-    return String(Number(toUnit(mm, p.units).toFixed(p.units.units === 'mm' ? 2 : (p.digits ?? 4))))
+    // A box shows what is really set, so only a true sixteenth is written as a fraction.
+    if (p.units.units === 'in' && !p.units.decimals && p.digits === undefined) return inchName(mm / 25.4)
+    return String(Number(toUnit(mm, p.units).toFixed(p.units.units === 'mm' ? 2 : (p.digits ?? 3))))
   }
   const text = show(p.value)
   const [draft, setDraft] = useState(text)

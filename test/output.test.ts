@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate'
 import { describe, expect, test } from 'vitest'
 import { cutPoint } from '../src/core/cope'
-import { length, parseLength } from '../src/core/format'
+import { checkText, degrees, girth, length, parseLength, section, size } from '../src/core/format'
 import { at } from '../src/core/path'
 import { defaultSettings, derive, type Part } from '../src/core/project'
 import { starterTooling } from '../src/core/tooling'
@@ -126,7 +126,7 @@ describe('files', () => {
 })
 
 describe('lengths', () => {
-  const inch = { units: 'in', fractions: true } as const
+  const inch = { units: 'in', decimals: false } as const
   test.each([
     ['1 3/4', 44.45],
     ['1-3/4"', 44.45],
@@ -142,5 +142,23 @@ describe('lengths', () => {
     expect(length(0.99 * 25.4, inch)).toBe('1"')
     expect(length(-0.5 * 25.4, inch)).toBe('-1/2"')
     expect(length(0, inch)).toBe('0"')
+  })
+
+  const deci = { units: 'in', decimals: true } as const
+  const mm = { units: 'mm', decimals: false } as const
+  test('shows no more precision than a tape has', () => {
+    const l = 127.5547 * 25.4
+    expect([length(l, inch), length(l, deci), length(l, mm)]).toEqual(['127 9/16"', '127.55"', '3240 mm'])
+    expect([length(152.4, inch), length(152.4, deci), length(152.4, mm)]).toEqual(['6"', '6"', '152 mm'])
+    expect([length(100 * 25.4, deci), length(300, mm)]).toEqual(['100"', '300 mm'])
+    expect([girth(0.392 * 25.4, inch), girth(1.75 * 25.4, inch), girth(9.96, mm)]).toEqual(['13/32"', '1 3/4"', '10 mm'])
+    // Something is not nothing.
+    expect([length(0.5, inch), length(0.1, deci), length(0.04, mm)]).toEqual(['under 1/16"', 'under 0.01"', 'under 0.1 mm'])
+  })
+  test('names sizes the way they are sold, and never rounds one to another', () => {
+    expect([size(44.45, inch), size(44.45, deci), size(25, inch), size(1.163 * 25.4, inch)]).toEqual(['1 3/4"', '1.75"', '0.984"', '1.163"'])
+    expect([section(44.45, 3.048, inch), section(38, 3, mm)]).toEqual(['1 3/4" × 0.120"', '38 mm × 3 mm'])
+    expect([degrees(24), degrees(37.26), degrees(-0.01)]).toEqual(['24°', '37.3°', '0°'])
+    expect(checkText({ level: 'info', text: '{0} {1:size} {2:wall}', lengths: [100, 152.4, 3.048] }, inch)).toBe('3 15/16" 6" 0.120"')
   })
 })

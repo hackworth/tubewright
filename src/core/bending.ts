@@ -1,3 +1,4 @@
+import { degrees } from './format'
 import { bendClocks, type TubePath } from './path'
 import { arcUsed, type Bender, bendTo, type Die, drawnRadius, fits } from './tooling'
 import { DEG } from './vec'
@@ -60,6 +61,9 @@ export interface PlanInput {
 const KINK_LIMIT = 5.7
 /** Tube drawn at 0.156 is the same stock as a 5/32 limit. mm. */
 const WALL_SLACK = 0.1
+/** Short of the clamp or follow bar by less than 1/32 inch is not short. Nobody can mark tube that closely. mm. */
+const SHORT_SLACK = 0.8
+const missing = (need: number, have: number): number => (need - have > SHORT_SLACK ? need - have : 0)
 
 function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
   const { path, die, longA, longB } = input
@@ -79,8 +83,8 @@ function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
   let extraStart = 0
   let extraTail = 0
   if (n && die) {
-    extraStart = Math.max(0, die.grip - straights[0]!)
-    extraTail = Math.max(0, die.tail - straights[n]!)
+    extraStart = missing(die.grip, straights[0]!)
+    extraTail = missing(die.tail, straights[n]!)
     if (extraStart > 0.05)
       checks.push({
         level: 'warn',
@@ -118,22 +122,22 @@ function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
 /** Why none of the dies can make this tube. The design has to follow the tooling, so this names what there is to design to. */
 function noDie({ path, od, bender, freeform }: PlanInput): Check {
   const radii = [...new Set((bender?.dies ?? []).filter((d) => fits(d, od)).map((d) => d.clr))].sort((a, b) => a - b)
-  if (!radii.length) return { level: 'fail', text: 'No die in the rack fits {0} tube.', lengths: [od] }
+  if (!radii.length) return { level: 'fail', text: 'No die in the rack fits {0:size} tube.', lengths: [od] }
   const drawn = path.bends.map((b) => b.clr)
   const clr = drawnRadius(drawn, freeform)
   if (clr === undefined)
     return {
       level: 'fail',
-      text: 'Drawn with bends from {0} to {1} CLR. Each tube is made on one die, so draw them all at the same radius.',
+      text: 'Drawn with bends from {0:size} to {1:size} CLR. Each tube is made on one die, so draw them all at the same radius.',
       lengths: [Math.min(...drawn), Math.max(...drawn)],
     }
   // Only the nearest few, so the message stays readable with a full rack.
   const near = [...radii].sort((a, b) => Math.abs(a - clr) - Math.abs(b - clr)).slice(0, 4).sort((a, b) => a - b)
-  const names = near.map((_, i) => `{${i + 2}}`)
+  const names = near.map((_, i) => `{${i + 2}:size}`)
   const have = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]
   return {
     level: 'fail',
-    text: `Drawn at ${freeform ? 'roughly ' : ''}{0} CLR, and you have no {1} die with that radius. ${near.length < radii.length ? 'Your nearest are' : near.length > 1 ? 'You have' : 'You only have'} ${have}.`,
+    text: `Drawn at ${freeform ? 'roughly {0}' : '{0:size}'} CLR, and you have no {1:size} die with that radius. ${near.length < radii.length ? 'Your nearest are' : near.length > 1 ? 'You have' : 'You only have'} ${have}.`,
     lengths: [clr, od, ...near],
   }
 }
@@ -149,7 +153,7 @@ export function planBends(input: PlanInput): BendPlan {
   const { checks } = plan
 
   if (bender && od > bender.maxOd + 0.3)
-    checks.push({ level: 'fail', text: `Too big for ${bender.name}, which takes up to {0}.`, lengths: [bender.maxOd] })
+    checks.push({ level: 'fail', text: `Too big for ${bender.name}, which takes up to {0:size}.`, lengths: [bender.maxOd] })
   if (!die) {
     checks.push(noDie(input))
     return plan
@@ -157,13 +161,13 @@ export function planBends(input: PlanInput): BendPlan {
   path.bends.forEach((bend, i) => {
     const deg = bend.angle / DEG
     if (deg > die.maxAngle + 0.05)
-      checks.push({ level: 'fail', text: `Bend ${i + 1} is ${deg.toFixed(1)}°. This die stops at ${die.maxAngle}°.` })
+      checks.push({ level: 'fail', text: `Bend ${i + 1} is ${degrees(deg)}. This die stops at ${die.maxAngle}°.` })
     else if (!die.finishedAngle) {
       const need = bendTo(die, deg)
       if (need > die.maxAngle + 0.05)
         checks.push({
           level: 'warn',
-          text: `Bend ${i + 1} needs ${need.toFixed(1)}° to allow for springback. This die stops at ${die.maxAngle}°.`,
+          text: `Bend ${i + 1} needs ${degrees(need)} to allow for springback. This die stops at ${die.maxAngle}°.`,
         })
     }
   })
@@ -172,7 +176,7 @@ export function planBends(input: PlanInput): BendPlan {
       if (s < -0.05)
         checks.push({
           level: 'fail',
-          text: `A {0} radius does not fit: ${i ? 'the last' : 'the first'} bend runs {1} past the end of the tube.`,
+          text: `A {0:size} radius does not fit: ${i ? 'the last' : 'the first'} bend runs {1} past the end of the tube.`,
           lengths: [die.clr, -s],
         })
       return
@@ -180,10 +184,10 @@ export function planBends(input: PlanInput): BendPlan {
     if (s < -0.05)
       checks.push({
         level: 'fail',
-        text: `A {0} radius does not fit: bends ${i} and ${i + 1} overlap by {1}.`,
+        text: `A {0:size} radius does not fit: bends ${i} and ${i + 1} overlap by {1}.`,
         lengths: [die.clr, -s],
       })
-    else if (s < die.grip - 0.05)
+    else if (missing(die.grip, s))
       checks.push(
         die.estimated?.includes('grip')
           ? {
@@ -199,18 +203,18 @@ export function planBends(input: PlanInput): BendPlan {
       )
   })
   if (wall && die.wallMax && wall > die.wallMax + WALL_SLACK)
-    checks.push({ level: 'fail', text: 'Wall is {0}. The maker rates this die for {1} at most.', lengths: [wall, die.wallMax] })
+    checks.push({ level: 'fail', text: 'Wall is {0:wall}. The maker rates this die for {1:wall} at most.', lengths: [wall, die.wallMax] })
   if (wall && die.wallMin) {
     if (wall < die.wallMin - WALL_SLACK)
       checks.push({
         level: 'warn',
-        text: 'Wall is {0}. The maker rates this die for {1} or thicker without a mandrel, so it may kink or flatten.',
+        text: 'Wall is {0:wall}. The maker rates this die for {1:wall} or thicker without a mandrel, so it may kink or flatten.',
         lengths: [wall, die.wallMin],
       })
   } else if (wall && od / wall / (die.clr / od) > KINK_LIMIT)
     checks.push({
       level: 'warn',
-      text: 'Thin wall for this radius ({0} wall at {1} CLR). It may kink without a mandrel, so try a test piece.',
+      text: 'Thin wall for this radius ({0:wall} wall at {1:size} CLR). It may kink without a mandrel, so try a test piece.',
       lengths: [wall, die.clr],
     })
   return plan

@@ -100,10 +100,10 @@ describe('die library', () => {
   })
 
   test('the sheet says what the marks are', () => {
-    const u = { units: 'in', fractions: false } as const
-    expect(markNote(die('rogue-m605', '1 3/4"', 4.5), u)).toBe('Line each mark up with the front face of the clamp block. It is 5.250" before the start of its bend.')
+    const u = { units: 'in', decimals: false } as const
+    expect(markNote(die('rogue-m605', '1 3/4"', 4.5), u)).toBe('Line each mark up with the front face of the clamp block. It is 5 1/4" before the start of its bend.')
     expect(markNote(die('jd2-32', '1 3/4"', 6.5), u)).toMatch(/^Marks are where each bend starts\. No mark offset/)
-    expect(markNote({ ...die('jd2-32', '1 3/4"', 6.5), markOffset: -0.75 * inch, estimated: [] }, u)).toBe('Each mark is 0.750" before the start of its bend.')
+    expect(markNote({ ...die('jd2-32', '1 3/4"', 6.5), markOffset: -0.75 * inch, estimated: [] }, u)).toBe('Each mark is 3/4" before the start of its bend.')
   })
 })
 
@@ -128,7 +128,7 @@ describe('saved tooling', () => {
 })
 
 describe('only a matching die will do', () => {
-  const u = { units: 'in', fractions: false } as const
+  const u = { units: 'in', decimals: false } as const
   const rack = (...dies: Die[]) => ({ activeId: 'x', benders: [{ id: 'x', name: 'X', maxOd: 60, dies }] })
   const { tubes } = load('public/demo-cage.step')
   const hoop = tubes.find((t) => t.name === 'Main hoop')!
@@ -143,8 +143,8 @@ describe('only a matching die will do', () => {
     const { p, text } = fails(hoop, [plainDie(1.75, 5.5), plainDie(1.75, 6.5), plainDie(1.5, 6)])
     expect(p.die).toBeUndefined()
     expect(p.path).toEqual(hoop.path)
-    expect(text).toEqual(['Drawn at 6.000" CLR, and you have no 1.750" die with that radius. You have 5.500" and 6.500".'])
-    expect(fails(hoop, [plainDie(1.75, 6)])).toMatchObject({ text: [], p: { die: { name: '1.75" × 6" CLR' } } })
+    expect(text).toEqual(['Drawn at 6" CLR, and you have no 1 3/4" die with that radius. You have 5 1/2" and 6 1/2".'])
+    expect(fails(hoop, [plainDie(1.75, 6)])).toMatchObject({ text: [], p: { die: { name: '1 3/4" × 6" CLR' } } })
   })
 
   test('picking a die by hand does not get round it', () => {
@@ -159,7 +159,7 @@ describe('only a matching die will do', () => {
     const [no, yes] = [plainDie(1.75, 4.5), plainDie(1.75, 6)].map((d) => derive([hoop], {}, defaultSettings(), rack(d)))
     const texts = (d: typeof no) =>
       packet({ project: 'x', settings: defaultSettings(), derived: d! }, d!.groups, ['cutlist', 'bends']).flatMap((p) => p.items.flatMap((i) => ('text' in i ? [String(i.text)] : [])))
-    const mark = '43.761"'
+    const mark = '43 3/4"'
     expect(texts(yes!)).toContain(mark)
     expect(texts(no!)).not.toContain(mark)
     expect(texts(no!)).toEqual(expect.arrayContaining(['No bend instructions, because no die matches this tube.', 'Do not cut yet. These cannot be made as they are: Main hoop.']))
@@ -178,7 +178,7 @@ describe('only a matching die will do', () => {
   test('says so when one tube is drawn with two radii, even if there is a die for each', () => {
     const { p, text } = fails(at(4.5, 6), [plainDie(1.75, 4.5), plainDie(1.75, 6)])
     expect(p.die).toBeUndefined()
-    expect(text[0]).toBe('Drawn with bends from 4.500" to 6.000" CLR. Each tube is made on one die, so draw them all at the same radius.')
+    expect(text[0]).toBe('Drawn with bends from 4 1/2" to 6" CLR. Each tube is made on one die, so draw them all at the same radius.')
   })
 
   test('freeform bends match on their approximate radius', () => {
