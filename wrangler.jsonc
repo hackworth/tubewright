@@ -1,0 +1,10 @@
+// Hosts the built site on Cloudflare Workers as static files. No Worker code runs.
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "tubewright",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  "assets": { "directory": "./dist" }
+}

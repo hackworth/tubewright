@@ -60,6 +60,8 @@ Then open http://localhost:8080. There is nothing to store on the server: projec
 
 To build it yourself, run `docker build -t tubewright .`
 
+Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangler.jsonc`. To host your own copy there, run `npm run build` and then `npx wrangler deploy`.
+
 ## How to read the numbers
 
 - **End A and end B** are marked in the 3D view and on every sheet. Each sheet says which end to measure from.

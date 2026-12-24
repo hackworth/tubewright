@@ -1,0 +1,9 @@
+# Headers for Cloudflare. nginx.conf sets the same ones for the container, so change both.
+/*
+  Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+# File names here change with their content.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
