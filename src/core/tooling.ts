@@ -28,14 +28,26 @@ export interface Die {
   spring: SpringPoint[]
   /** True once the numbers have come from a real test bend rather than a guess. */
   tested: boolean
+  /** Numbers that are rough guesses because the maker does not publish them. */
+  estimated?: Guess[]
+  /** The wall this die is rated for in mild steel without a mandrel. No `wallMax` means up to solid bar. */
+  wallMin?: number
+  wallMax?: number
+  /** `maxAngle` is the finished angle, so the die has room to overbend for springback. */
+  finishedAngle?: boolean
+  /** What to line a mark up with, to finish the sentence "Line each mark up with ...". */
+  markAt?: string
   notes?: string
 }
+export type Guess = 'grip' | 'tail' | 'markOffset'
 
 export interface Bender {
   id: string
   name: string
   maxOd: number
   dies: Die[]
+  /** Which entry in the library this came from, so more of its dies can be added later. */
+  model?: string
 }
 
 export interface Tooling {
@@ -60,6 +72,7 @@ const starter = (od: number, clr: number): Die => ({
   stretch: 0,
   spring: [],
   tested: false,
+  estimated: ['grip', 'tail'],
 })
 
 /**
@@ -129,5 +142,5 @@ export const fits = (die: Die, od: number): boolean => Math.abs(die.od - od) <= 
 export function closestDie(bender: Bender | undefined, od: number, clr: number): Die | undefined {
   return bender?.dies
     .filter((d) => fits(d, od))
-    .sort((a, b) => Math.abs(a.clr - clr) - Math.abs(b.clr - clr) || Number(b.tested) - Number(a.tested))[0]
+    .sort((a, b) => Math.abs(a.clr - clr) - Math.abs(b.clr - clr) || Number(b.tested) - Number(a.tested) || b.maxAngle - a.maxAngle)[0]
 }

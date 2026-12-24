@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 import { length, size, type Units } from '../core/format'
-import { activeBender, type Bender, type Die, newId, stretchFromTest, type Tooling } from '../core/tooling'
+import { LIBRARY, makeBender } from '../core/library'
+import { activeBender, type Bender, type Die, type Guess, newId, stretchFromTest, type Tooling } from '../core/tooling'
 import { cutListCsv } from '../out/csv'
 import { bundle, safeName } from '../out/bundle'
 import { toPdf, toSvg } from '../out/drawing'
 import { packet, type Section } from '../out/sheets'
+import { DiePicker } from './DiePicker'
 import { Choice, Dialog, LengthInput, NumberInput, Row, TextInput } from './inputs'
 import { download, emptyBender, projectFile, useApp } from './store'
 
@@ -17,7 +19,9 @@ export function ToolingDialog(): React.JSX.Element {
   const show = useApp((s) => s.show)
   const [open, setOpen] = useState(useApp.getState().editDie)
   const [error, setError] = useState<string>()
+  const [picking, setPicking] = useState<'bender' | 'dies'>()
   const bender = activeBender(tooling)
+  const model = LIBRARY.find((m) => m.id === bender?.model)
 
   const change = (b: Bender): void => setTooling({ ...tooling, benders: tooling.benders.map((x) => (x.id === b.id ? b : x)) })
   const setDie = (d: Die): void => bender && change({ ...bender, dies: bender.dies.map((x) => (x.id === d.id ? d : x)) })
@@ -84,7 +88,8 @@ export function ToolingDialog(): React.JSX.Element {
             </label>
           </>
         )}
-        <button onClick={addBender}>Add bender</button>
+        <button onClick={() => setPicking('bender')}>Add a JD2, Rogue Fab or Pro-Tools bender</button>
+        <button onClick={addBender}>Add another make</button>
         {bender && tooling.benders.length > 1 && (
           <button
             className="quiet"
@@ -98,7 +103,24 @@ export function ToolingDialog(): React.JSX.Element {
         )}
       </div>
 
-      {bender && (
+      {picking && (
+        <DiePicker
+          key={picking}
+          model={picking === 'dies' ? bender?.model : undefined}
+          have={picking === 'dies' ? (bender?.dies ?? []) : []}
+          onCancel={() => setPicking(undefined)}
+          onAdd={(model, dies) => {
+            if (picking === 'dies' && bender) change({ ...bender, dies: [...bender.dies, ...dies] })
+            else {
+              const b = makeBender(model, dies)
+              setTooling({ benders: [...tooling.benders, b], activeId: b.id })
+            }
+            setPicking(undefined)
+          }}
+        />
+      )}
+
+      {bender && !picking && (
         <>
           <ul className="dies">
             {[...bender.dies]
@@ -124,10 +146,13 @@ export function ToolingDialog(): React.JSX.Element {
                 </li>
               ))}
           </ul>
-          <button onClick={() => addDie()}>Add die</button>
+          <div className="picker-actions">
+            {model && <button onClick={() => setPicking('dies')}>Add dies from the {model.name} list</button>}
+            <button onClick={() => addDie()}>{model ? 'Add a custom die' : 'Add die'}</button>
+          </div>
           <p className="note">
-            The dies you start with use common sizes with estimated clamp lengths. Put in your own numbers, or make one test
-            bend per die and let the calculator work them out.
+            {model?.note ?? 'The dies you start with use common sizes with estimated clamp lengths.'} Put in your own numbers, or
+            make one test bend per die and let the calculator work out stretch and springback.
           </p>
         </>
       )}
@@ -137,7 +162,12 @@ export function ToolingDialog(): React.JSX.Element {
 
 function DieForm(p: { die: Die; units: Units; onChange: (d: Die) => void; onCopy: () => void; onRemove: () => void }): React.JSX.Element {
   const { die, units } = p
-  const set = (c: Partial<Die>): void => p.onChange({ ...die, ...c })
+  // A number someone has typed in is no longer our estimate.
+  const set = (c: Partial<Die>): void => {
+    const estimated = c.tested ? [] : die.estimated?.filter((k) => !(k in c))
+    p.onChange({ ...die, ...c, ...(estimated ? { estimated } : {}) })
+  }
+  const guess = (k: Guess, help: string): string => (die.estimated?.includes(k) ? `${help}. ${k === 'markOffset' ? 'Not set yet' : 'Estimated'}, so measure yours.` : `${help}.`)
   return (
     <div className="die-form">
       <div>
@@ -153,14 +183,20 @@ function DieForm(p: { die: Die; units: Units; onChange: (d: Die) => void; onCopy
         <Row label="Largest bend">
           <NumberInput label="Largest bend" value={die.maxAngle} suffix="°" min={1} max={360} onChange={(maxAngle) => set({ maxAngle })} />
         </Row>
-        <Row label="Clamp length" help="Straight needed ahead of a bend, and between bends">
+        <Row label="Clamp length" help={guess('grip', 'Straight needed ahead of a bend, and between bends')}>
           <LengthInput label="Clamp length" value={die.grip} units={units} onChange={(grip) => set({ grip })} />
         </Row>
-        <Row label="Tail length" help="Straight needed behind the last bend for the follow bar">
+        <Row label="Tail length" help={guess('tail', 'Straight needed behind the last bend for the follow bar')}>
           <LengthInput label="Tail length" value={die.tail} units={units} onChange={(tail) => set({ tail })} />
         </Row>
-        <Row label="Mark offset" help="From the start of the bend to where your mark goes. Positive is toward the tail.">
+        <Row label="Mark offset" help={guess('markOffset', 'From the start of the bend to where your mark goes. Positive is toward the tail')}>
           <LengthInput label="Mark offset" value={die.markOffset} units={units} min={-1e3} onChange={(markOffset) => set({ markOffset })} />
+        </Row>
+        <Row label="Thinnest wall" help="In mild steel without a mandrel. 0 if you do not know.">
+          <LengthInput label="Thinnest wall" value={die.wallMin ?? 0} units={units} digits={3} onChange={(v) => set({ wallMin: v || undefined })} />
+        </Row>
+        <Row label="Thickest wall" help="0 for no limit">
+          <LengthInput label="Thickest wall" value={die.wallMax ?? 0} units={units} digits={3} onChange={(v) => set({ wallMax: v || undefined })} />
         </Row>
         <Row label="Stretch" help="How much the tube grows through a bend">
           <NumberInput label="Stretch" value={die.stretch} suffix="%" min={-20} max={40} onChange={(stretch) => set({ stretch })} />

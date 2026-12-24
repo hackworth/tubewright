@@ -6,6 +6,6 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   worker: { format: 'es' },
-  build: { chunkSizeWarningLimit: 900 },
+  build: { chunkSizeWarningLimit: 1000 },
   test: { include: ['test/**/*.test.ts'], testTimeout: 30000 },
 })

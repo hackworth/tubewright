@@ -21,9 +21,10 @@ It runs entirely in the browser. Files are read on your computer and never uploa
 - Opens a newer export of the same file without losing your choices, as long as the tube names match.
 
 **Checks the bends**
-- Keeps a rack of benders and dies: tube size, centerline radius (CLR), largest angle, clamp length, tail length, mark offset, stretch and springback.
+- Has the makers' die lists for the JD2 Model 3, 32 and 4, the Rogue Fabrication M600, M601, M605 and M625, and the Pro-Tools 105 (180° round tube dies). Pick your bender and tick the dies you own.
+- Keeps a rack of benders and dies: tube size, centerline radius (CLR), largest angle, wall limits, clamp length, tail length, mark offset, stretch and springback.
 - Refits each tube to the radius of the die you own. Ends and corner points stay where you drew them.
-- Says why a tube cannot be bent: no die, too much angle, too little straight between bends, or a radius that does not fit.
+- Says why a tube cannot be bent: no die, too much angle, too little straight between bends, a wall the die is not rated for, or a radius that does not fit.
 - Adds extra length when an end is too short to clamp, and tells you to trim it after bending.
 - Works out stretch and springback from one test bend.
 
@@ -67,7 +68,7 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 ## How to read the numbers
 
 - **End A and end B** are marked in the 3D view and on every sheet. Each sheet says which end to measure from.
-- **Marks** are where each bend starts, plus your die's mark offset.
+- **Marks** are where each bend starts, plus your die's mark offset. Each sheet says what to line them up with. For a Rogue Fabrication die that is the front face of the clamp block.
 - **Turns** are clockwise or counter-clockwise looking down the tube from the end you measure from.
 - **The reference line** is 0° for everything. On a bent tube it runs along the inside of the first bend from end A. On a straight tube it is on the long side of the first notch. Scribe it before you bend, because both notches are clocked from it.
 - **The long point** is the longest part of a notched end. Cut lengths are from long point to long point.
@@ -78,8 +79,9 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 - Round tube only. Square and rectangular tube are not recognised.
 - One die per tube.
 - It does not check whether a part-bent tube will hit the bender or the floor.
-- The starter dies use common sizes with guessed clamp lengths. They are marked "Not tested" until you put in your own numbers.
-- The thin-wall warning is a rule of thumb, taken from the no-mandrel limits [Rogue Fabrication](https://www.roguefab.com/bender-configurator/) publishes for 1.75 inch steel tube.
+- Tube sizes, radii, angles and wall limits in the die lists come from the makers. Rogue Fabrication also publishes its bend offsets, which set the marks and clamp lengths. JD2 and Pro-Tools do not, so theirs are estimates, as are all tail lengths and the starter dies. Every die is marked "Not tested" until you make a test bend.
+- Wall limits are for mild steel without a mandrel.
+- For a die with no wall limits, the thin-wall warning is a rule of thumb, taken from the no-mandrel limits [Rogue Fabrication](https://www.roguefab.com/bender-configurator/) publishes for 1.75 inch steel tube.
 - A bend drawn as a freeform curve is replaced by round ones, and the sheet says how far they stray from the drawing.
 
 ## How it works
@@ -91,6 +93,7 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 | `src/core/path.ts` | Centerlines as straights and bends |
 | `src/core/joints.ts`, `cope.ts` | Which ends meet, and the shape of each cut |
 | `src/core/bending.ts`, `tooling.ts` | Bend plans, checks and dies |
+| `src/core/library.ts`, `library.json` | Makers' die lists, and where each number came from |
 | `src/core/project.ts` | Turns the model and your choices into finished parts |
 | `src/out` | Sheets, PDF, SVG, DXF, CSV and ZIP |
 | `src/ui` | The app |

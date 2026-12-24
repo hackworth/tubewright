@@ -193,6 +193,17 @@ dialog::backdrop { background: rgb(10 14 18 / 0.5); }
 .die b { font-weight: 600; }
 .die em { font-style: normal; justify-self: end; }
 .dies .open > .die { background: var(--dye-wash); }
+.picker { border: 1px solid var(--line); border-radius: 6px; padding: 14px; }
+.picker > * + * { margin-top: 12px; }
+.picker-top label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 600; }
+.picker-list { max-height: 46vh; overflow-y: auto; border-block: 1px solid var(--line); }
+.picker-list h4 { position: sticky; top: 0; padding: 8px 0 6px; background: var(--panel); font-size: 15px; z-index: 1; }
+.picker-size { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 5px 0; }
+.picker-size + .picker-size { border-top: 1px solid var(--line); }
+.picker-size > div { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.tick { display: inline-flex; align-items: center; gap: 6px; min-width: 84px; min-height: 28px; cursor: pointer; white-space: nowrap; }
+.tick:has(:disabled) { color: var(--soft); cursor: default; }
+.picker-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .die-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; padding: 14px; }
 .die-form .row + .row { margin-top: 8px; }
 .test-bend h4 { font-size: 15px; }
@@ -217,5 +228,6 @@ dialog::backdrop { background: rgb(10 14 18 / 0.5); }
   .welcome { grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; padding: 24px 18px; }
   .welcome h2 { font-size: 29px; }
   .die-form { grid-template-columns: minmax(0, 1fr); }
+  .picker-size { grid-template-columns: 64px minmax(0, 1fr); }
   .die { grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 2px 10px; }
 }

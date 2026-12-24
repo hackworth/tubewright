@@ -56,6 +56,8 @@ export interface PlanInput {
  * limits that Rogue Fabrication publishes for 1.75 inch carbon steel fall, at both 4.5 and 6 inch CLR.
  */
 const KINK_LIMIT = 5.7
+/** Tube drawn at 0.156 is the same stock as a 5/32 limit. mm. */
+const WALL_SLACK = 0.1
 
 function planOneWay(input: PlanInput, fromB: boolean): BendPlan {
   const { path, die, longA, longB } = input
@@ -131,7 +133,7 @@ export function planBends(input: PlanInput): BendPlan {
     const deg = bend.angle / DEG
     if (deg > die.maxAngle + 0.05)
       checks.push({ level: 'fail', text: `Bend ${i + 1} is ${deg.toFixed(1)}°. This die stops at ${die.maxAngle}°.` })
-    else {
+    else if (!die.finishedAngle) {
       const need = bendTo(die, deg)
       if (need > die.maxAngle + 0.05)
         checks.push({
@@ -157,13 +159,30 @@ export function planBends(input: PlanInput): BendPlan {
         lengths: [die.clr, -s],
       })
     else if (s < die.grip - 0.05)
-      checks.push({
-        level: 'fail',
-        text: `Only {0} between bends ${i} and ${i + 1}. This die needs {1} to clamp.`,
-        lengths: [Math.max(0, s), die.grip],
-      })
+      checks.push(
+        die.estimated?.includes('grip')
+          ? {
+              level: 'warn',
+              text: `Only {0} between bends ${i} and ${i + 1}. This die needs roughly {1} to clamp, but that is an estimate, so measure yours.`,
+              lengths: [Math.max(0, s), die.grip],
+            }
+          : {
+              level: 'fail',
+              text: `Only {0} between bends ${i} and ${i + 1}. This die needs {1} to clamp.`,
+              lengths: [Math.max(0, s), die.grip],
+            },
+      )
   })
-  if (wall && od / wall / (die.clr / od) > KINK_LIMIT)
+  if (wall && die.wallMax && wall > die.wallMax + WALL_SLACK)
+    checks.push({ level: 'fail', text: 'Wall is {0}. The maker rates this die for {1} at most.', lengths: [wall, die.wallMax] })
+  if (wall && die.wallMin) {
+    if (wall < die.wallMin - WALL_SLACK)
+      checks.push({
+        level: 'warn',
+        text: 'Wall is {0}. The maker rates this die for {1} or thicker without a mandrel, so it may kink or flatten.',
+        lengths: [wall, die.wallMin],
+      })
+  } else if (wall && od / wall / (die.clr / od) > KINK_LIMIT)
     checks.push({
       level: 'warn',
       text: 'Thin wall for this radius ({0} wall at {1} CLR). It may kink without a mandrel, so try a test piece.',

@@ -3,6 +3,7 @@ import { ENDS, type EndId } from '../core/cope'
 import { checkText, degrees, length, section, size, type Units, weight } from '../core/format'
 import { at, nodes } from '../core/path'
 import type { Derived, Group, Part, Settings } from '../core/project'
+import type { Die } from '../core/tooling'
 import { add, cross, dot, mul, sub, unit, type V3 } from '../core/vec'
 import { fitText, type Page, Pen, type Pt, wrap } from './drawing'
 import { wrapAcross, wrapCurve } from './flat'
@@ -127,6 +128,15 @@ const header = (pen: Pen, width: number, title: string, right: string, project: 
   pen.line(MARGIN, 23, width - MARGIN, 23, { width: 0.6 })
 }
 
+/** What the marks on the sheet mean. Getting this wrong puts every bend in the wrong place. */
+export function markNote(die: Die, u: Units): string {
+  const off = die.markOffset
+  if (Math.abs(off) < 0.01)
+    return `Marks are where each bend starts.${die.estimated?.includes('markOffset') ? ' No mark offset has been set for this die, so allow for where your bender starts its bend.' : ''}`
+  const where = `${length(Math.abs(off), u)} ${off < 0 ? 'before' : 'after'} the start of its bend`
+  return die.markAt ? `Line each mark up with ${die.markAt}. It is ${where}.` : `Each mark is ${where}.`
+}
+
 function bendSheet(c: Ctx, group: Group): Page {
   const { part } = group
   const u: Units = c.settings
@@ -189,6 +199,7 @@ function bendSheet(c: Ctx, group: Group): Page {
     y += 28
 
     pen.text(MARGIN, y, `Measure every mark from end ${from}. Load the tube with end ${from} forward.`, 3.4, { bold: true })
+    if (part.die) for (const l of wrap(markNote(part.die, u), 3.2, inner)) pen.text(MARGIN, (y += 4.4), l, 3.2)
     y += 4
     const cols = [0, 0.09, 0.29, 0.5, 0.7, 0.87].map((f) => MARGIN + inner * f)
     const head = ['Bend', 'Mark at', 'Turn tube', 'Around the tube', 'Bend to', 'Finished']
