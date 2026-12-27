@@ -2,6 +2,8 @@ import type { Part, Settings } from '../core/project'
 import { nearestBendClock } from '../core/bending'
 import type { Pt } from './drawing'
 import { flatTube, wrapAcross, wrapCurve } from './flat'
+import { band, cutLines, onBend } from './layout'
+import type { Layout } from '../core/weld'
 
 /** Writes AutoCAD R12 DXF, the version that CAM programs of every age can open. */
 class Dxf {
@@ -116,5 +118,18 @@ export function wrapDxf(part: Part, end: 'a' | 'b', s: Settings, depth = 30): st
   const inside = nearestBendClock(part.path, end)
   if (inside !== undefined) d.line('BEND_INSIDE', REF, [w * wrapAcross(end, inside), low], [w * wrapAcross(end, inside), low + 16])
   d.text('NOTES', NOTE, [4, low + 12], 4, `${part.name} end ${end.toUpperCase()}`)
+  return d.toString()
+}
+
+/** A bought bend seen side on at true size, with its cuts, for a plotter or for cutting a marking board. */
+export function layoutDxf(l: Layout, s: Settings): string {
+  const d = new Dxf(s.units)
+  const { kind } = l
+  // DXF has y going up.
+  const up = (p: Pt): Pt => [p[0], -p[1]]
+  d.poly('BEND', REF, band(kind, 0, kind.angle, ...kind.legs).map(up), true)
+  for (const c of cutLines(l, 5)) d.line('CUT', CUT, up(c.a), up(c.b))
+  for (const deg of [0, kind.angle]) d.line('BEND_START', MARK, up(onBend(kind, deg, kind.clr - kind.od / 2)), up(onBend(kind, deg, kind.clr + kind.od / 2)))
+  for (const c of l.cuts) d.text('NOTES', NOTE, up(onBend(kind, (c.from + c.to) / 2, kind.clr)), 4, c.codes.join(' '))
   return d.toString()
 }

@@ -4,7 +4,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { nodes } from '../core/path'
 import type { Joint, Part } from '../core/project'
 import { mad, type V3 } from '../core/vec'
-import { cutLine, referenceLine, tubeMesh } from './mesh'
+import { pieceSpots } from '../core/weld'
+import { cutLine, referenceLine, tubeMesh, weldLine } from './mesh'
 import { useApp } from './store'
 
 const COLORS = {
@@ -171,14 +172,23 @@ class Scene {
         const t = this.tubes.get(e.id)?.part
         if (t) label(mad(t[e.end].frame.p, t[e.end].frame.out, -spread - 2.5 * t.od), `${i + 1}`, 'bend')
       })
+      const line = (pts: V3[], color: number): void => {
+        const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)))
+        this.marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color })))
+      }
+      // Where the pieces of a welded tube meet.
+      if (!joint)
+        for (const { part: t } of this.tubes.values())
+          if (t.weld && !t.skipped && (!part || part === t)) for (const s of t.weld.welds) line(weldLine(t, s), c.cut)
       if (part && !joint) {
-        const line = (pts: V3[], color: number): void => {
-          const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)))
-          this.marks.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color })))
-        }
         line(referenceLine(part), c.scribe)
         for (const end of ['a', 'b'] as const) line(cutLine(part, end), c.cut)
         const all = nodes(part.path)
+        if (part.weld) {
+          label(all[0]!, 'A', 'end')
+          label(all[all.length - 1]!, 'B', 'end')
+          for (const s of pieceSpots(part.segs, part.weld, part.a.profile.max)) label(s.out ? mad(s.p, s.out, part.od * 0.9) : s.p, `${s.number}`, 'bend')
+        } else
         all.forEach((p, i) => {
           if (i === 0) label(p, 'A', 'end')
           else if (i === all.length - 1) label(p, 'B', 'end')
@@ -248,6 +258,7 @@ export function Viewer(): React.JSX.Element {
   const selected = useApp((s) => s.selected)
   const hovered = useApp((s) => s.hovered)
   const jointId = useApp((s) => s.joint)
+  const welded = !!(selected && derived?.parts.get(selected)?.weld?.pieces.length)
   const joint = derived?.joints.find((j) => j.id === jointId)
   const select = useApp((s) => s.select)
   const hover = useApp((s) => s.hover)
@@ -291,7 +302,7 @@ export function Viewer(): React.JSX.Element {
       {joint && <p className="viewer-key">Pulled apart to show the notches. Numbers are the order they are fitted in.</p>}
       {selected && !joint && (
         <p className="viewer-key">
-          The white line is the reference line: 0° for every bend and notch.
+          {welded ? 'Rings are welds. Numbers are the pieces, counted from end A.' : 'The white line is the reference line: 0° for every bend and notch.'}
         </p>
       )}
     </div>

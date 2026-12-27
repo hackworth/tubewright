@@ -34,7 +34,7 @@ export function ToolingDialog(): React.JSX.Element {
     setOpen(die.id)
   }
   const addBender = (b: Bender): void => {
-    setTooling({ benders: [...tooling.benders, b], activeId: b.id })
+    setTooling({ ...tooling, benders: [...tooling.benders, b], activeId: b.id })
     setPicking(undefined)
     setOpen(undefined)
   }
@@ -42,8 +42,10 @@ export function ToolingDialog(): React.JSX.Element {
     try {
       const t = JSON.parse(await f.text()) as Tooling
       const ok = Array.isArray(t.benders) && t.benders.every((b) => Array.isArray(b.dies) && b.dies.every((d) => d.od > 0 && d.clr > 0 && Array.isArray(d.spring)))
-      if (!ok || !t.benders.length) throw new Error()
-      setTooling(t)
+      const bends = t.bends === undefined || (Array.isArray(t.bends) && t.bends.every((b) => b.od > 0 && b.clr > 0 && b.wall > 0 && b.angle > 0 && Array.isArray(b.legs) && b.legs.length === 2))
+      if (!ok || !bends || !t.benders.length) throw new Error()
+      // A file from before there were bought bends says nothing about them.
+      setTooling({ bends: tooling.bends, ...t })
       setError(undefined)
     } catch {
       setError('That is not a Tubewright tooling file.')
@@ -97,7 +99,7 @@ export function ToolingDialog(): React.JSX.Element {
               className="quiet"
               onClick={() => {
                 const benders = tooling.benders.filter((b) => b.id !== bender.id)
-                setTooling({ benders, activeId: benders[0]!.id })
+                setTooling({ ...tooling, benders, activeId: benders[0]!.id })
               }}
             >
               Remove {bender.name}
@@ -334,12 +336,12 @@ export function ExportDialog(): React.JSX.Element {
     >
       {failing.length > 0 && (
         <p className="banner">
-          {failing.map((p) => p.name).join(', ')} cannot be made with this bender as {failing.length === 1 ? 'it is' : 'they are'}. Check
+          {failing.map((p) => p.name).join(', ')} cannot be made {settings.method === 'weld' ? 'from the bends on your list' : 'with this bender'} as {failing.length === 1 ? 'it is' : 'they are'}. Check
           before you cut.
         </p>
       )}
       <div className="export-bar">
-        {SECTIONS.map((s) => (
+        {SECTIONS.map((x) => (x.id === 'templates' && settings.method === 'weld' ? { ...x, label: 'True-size templates' } : x)).map((s) => (
           <label key={s.id}>
             <input
               type="checkbox"
@@ -363,7 +365,7 @@ export function ExportDialog(): React.JSX.Element {
         </span>
       </div>
       <p className="note">
-        Print at 100%, or “Actual size”. The ZIP has this PDF plus a flat DXF of every tube, a DXF wrap for every notch, and the numbers as CSV.
+        Print at 100%, or “Actual size”. The ZIP has this PDF plus {settings.method === 'weld' ? 'a DXF of every bend layout' : 'a flat DXF of every tube'}, a DXF wrap for every notch, and the numbers as CSV.
       </p>
       <div className="pages">
         {pages.slice(0, 60).map((p, i) => (

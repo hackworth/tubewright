@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { length, section } from '../core/format'
 import type { Part } from '../core/project'
 import { activeBender } from '../core/tooling'
+import { BendsDialog } from './BendsDialog'
 import { ExportDialog, SettingsDialog, ToolingDialog } from './Dialogs'
 import { Inspector } from './Inspector'
 import { useApp } from './store'
@@ -63,7 +64,11 @@ export function App(): React.JSX.Element {
             <GitHubMark />
           </a>
           <button onClick={() => pick.current?.click()}>Open</button>
-          <button onClick={() => s.show('tooling')}>Bender and dies{bender ? `: ${bender.name}` : ''}</button>
+          {s.settings.method === 'weld' ? (
+            <button onClick={() => s.show('bends')}>Bends you can buy</button>
+          ) : (
+            <button onClick={() => s.show('tooling')}>Bender and dies{bender ? `: ${bender.name}` : ''}</button>
+          )}
           <button onClick={() => s.show('settings')}>Settings</button>
           {s.project && (
             <button className="primary" disabled={!s.derived?.groups.length} onClick={() => s.show('export')}>
@@ -115,6 +120,7 @@ export function App(): React.JSX.Element {
       )}
       {over && <div className="drop">Drop a STEP file to open it</div>}
       {s.dialog === 'tooling' && <ToolingDialog />}
+      {s.dialog === 'bends' && <BendsDialog />}
       {s.dialog === 'export' && s.derived && <ExportDialog />}
       {s.dialog === 'settings' && <SettingsDialog />}
     </div>
@@ -140,11 +146,13 @@ function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
           Draw your frame in any CAD program and export it as STEP. Tubewright finds the tubes, checks them against your bender
           and dies, and gives you bend sheets, notch templates and a cut list.
         </p>
+        <p>No bender? It can also break exhaust headers down into U-bends to buy, and show you how to cut and weld them.</p>
         <div className="welcome-actions">
           <button className="primary" onClick={onOpen}>
             Open a STEP file
           </button>
-          <button onClick={() => void openDemo()}>Try the demo cage</button>
+          <button onClick={() => void openDemo('cage')}>Demo cage</button>
+          <button onClick={() => void openDemo('header')}>Demo header</button>
         </div>
         <p className="muted">Your files are read in this browser and never uploaded.</p>
       </div>
@@ -227,8 +235,10 @@ function PartList(): React.JSX.Element {
           <h3>{name}</h3>
           <ul>
             {parts.map((p) => {
-              const n = p.plan.steps.length
-              return item(p.id, p.name, `${length(p.plan.cut, settings)}${n ? `, ${n} ${n === 1 ? 'bend' : 'bends'}` : ''}`, worst(p))
+              const welded = settings.method === 'weld' && p.weld && p.weld.pieces.length > 1
+              const n = welded ? p.weld!.pieces.length : p.plan.steps.length
+              const what = welded ? 'piece' : 'bend'
+              return item(p.id, p.name, `${length(p.plan.cut, settings)}${n ? `, ${n} ${what}${n === 1 ? '' : 's'}` : ''}`, worst(p))
             })}
           </ul>
         </section>

@@ -20,7 +20,7 @@ grep -q '<title>Tubewright</title>' <<<"$page"
 files=$(grep -oE '(src|href)="\./[^"]+"' <<<"$page" | cut -d'"' -f2)
 grep -q '\.js$' <<<"$files"
 grep -q '\.css$' <<<"$files"
-for f in $files demo-cage.step; do
+for f in $files demo-cage.step demo-header.step; do
   curl -fsS -o /dev/null -w "%{http_code} %{content_type} $f\n" "$url/${f#./}"
 done
 

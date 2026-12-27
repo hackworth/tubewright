@@ -23,6 +23,7 @@ import { pathLength, refit, type Seg, segments, type TubePath } from './path'
 import type { ImportedTube } from './step/import'
 import { activeBender, type Die, radiusGroups, type RadiusGroup, type Tooling } from './tooling'
 import { angleAbout, DEG, dot, lerp, mul, reject, unit } from './vec'
+import { type Layout, matchBends, plainPlan, planWelds, type Purchase, standardBends, weldChecks, type WeldInput, type WeldPlan } from './weld'
 
 /** `drawn` uses the notch that was cut in the CAD model. */
 export type EndMode = 'auto' | 'cope' | 'miter' | 'square' | 'drawn'
@@ -50,6 +51,12 @@ export interface TubeSetting {
 }
 
 export interface Settings {
+  /** Bend tubes here, or weld them up from pieces of bends bought ready-made. */
+  method: 'bend' | 'weld'
+  /** For welded tubes: keep straights on the bends to save welds, or cut them from straight tube to save bends. */
+  straights: 'legs' | 'tube'
+  /** For welded tubes: left between pieces cut from one bend, for the saw and for dressing the faces. */
+  spare: number
   units: 'in' | 'mm'
   /** Pick inches or millimetres to suit each file, until the user chooses. */
   autoUnits: boolean
@@ -67,6 +74,9 @@ export interface Settings {
 }
 
 export const defaultSettings = (): Settings => ({
+  method: 'bend',
+  straights: 'legs',
+  spare: 6.35,
   units: 'in',
   autoUnits: true,
   decimals: false,
@@ -137,6 +147,8 @@ export interface Part {
   a: PartEnd
   b: PartEnd
   plan: BendPlan
+  /** How it is cut into pieces, when tubes are welded up from bought bends. Undefined if a bend cannot be bought. */
+  weld?: WeldPlan
   checks: Check[]
   /** Kilograms, as steel. */
   mass: number
@@ -164,6 +176,9 @@ export interface Derived {
   joints: Joint[]
   crossings: Crossing[]
   stock: StockList[]
+  /** Bends to buy and how to cut them up, when tubes are welded up from bought bends. */
+  layouts: Layout[]
+  buy: Purchase[]
 }
 
 /**
@@ -197,6 +212,7 @@ interface Work extends Member {
   wall: number | null
   dies?: Die[]
   radii: RadiusGroup[]
+  matches: WeldInput['matches']
   key: string
 }
 
@@ -262,14 +278,19 @@ export const isFreeform = (tube: { deviation: number }): boolean => tube.deviati
 
 export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSetting>, settings: Settings, tooling: Tooling): Derived {
   const bender = activeBender(tooling)
+  const welding = settings.method === 'weld'
+  const bends = tooling.bends ?? standardBends()
 
   const work: Work[] = []
   for (const tube of tubes) {
     const setting = perTube[tube.id] ?? defaultTube()
     let path = tube.path
-    const radii = radiusGroups(bender, tube.od, path.bends.map((b) => b.clr), isFreeform(tube), setting.dies)
+    const radii = welding ? [] : radiusGroups(bender, tube.od, path.bends.map((b) => b.clr), isFreeform(tube), setting.dies)
     let dies: Die[] | undefined
-    if (path.bends.length && radii.every((g) => g.die)) {
+    const wall = setting.wall ?? tube.wall
+    const matches = welding ? matchBends(bends, tube.od, wall, path.bends.map((b) => b.clr), isFreeform(tube)) : []
+    if (welding) path = refit(path, path.bends.map((b, i) => matches.find((m) => m.bends.includes(i))!.kinds[0]?.clr ?? b.clr))
+    else if (path.bends.length && radii.every((g) => g.die)) {
       dies = path.bends.map((_, i) => radii.find((g) => g.bends.includes(i))!.die!)
       path = refit(path, dies.map((d) => d.clr))
     }
@@ -278,9 +299,10 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       id: tube.id,
       path,
       od: tube.od,
-      wall: setting.wall ?? tube.wall,
+      wall,
       setting,
       tube,
+      matches,
       dies,
       radii,
       key: `${tube.od},${key.map((n) => n.toFixed(5)).join()}`,
@@ -314,6 +336,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
     }
 
   const parts = new Map<string, Part>()
+  const welds: WeldInput[] = []
   for (const w of work) {
     // A straight tube has no bend to clock from, so put its reference line on the long side of the first notch.
     if (!w.path.bends.length)
@@ -445,7 +468,7 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
           lengths: [-e.profile.min - Math.max(0, e.frame.straight)],
         })
 
-    const plan = planBends({
+    const plan = welding ? plainPlan(w.path, a.profile.max, b.profile.max) : planBends({
       path: w.path,
       od: w.od,
       wall: w.wall,
@@ -494,6 +517,26 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
       checks,
       mass: area * (pathLength(w.path) + a.profile.max + b.profile.max) * 7.85e-6,
     })
+    if (welding)
+      welds.push({
+        id: w.id,
+        code: `T${welds.length + 1}`,
+        path: w.path,
+        od: w.od,
+        wall: w.wall,
+        longA: a.profile.max,
+        longB: b.profile.max,
+        matches: w.matches,
+        freeform: isFreeform(w.tube),
+        skipped: !!w.setting.skip,
+      })
+  }
+
+  const { plans: weldPlans, layouts, buy } = planWelds(welds, settings)
+  for (const i of welds) {
+    const p = parts.get(i.id)!
+    p.weld = weldPlans.get(i.id)
+    p.checks.unshift(...weldChecks(i, p.weld, bends))
   }
 
   const crossings = findCrossings(work, contacts)
@@ -516,14 +559,19 @@ export function derive(tubes: ImportedTube[], perTube: Record<string, TubeSettin
     const k = `${p.od.toFixed(1)}|${p.wall?.toFixed(2)}`
     let s = stock.get(k)
     if (!s) stock.set(k, (s = { od: p.od, wall: p.wall, pieces: [] }))
-    s.pieces.push({ label: p.name, length: p.plan.cut })
+    // A welded tube only takes straight stock for the pieces that do not come off a bend.
+    if (welding && p.path.bends.length) for (const x of p.weld?.pieces ?? []) x.kind === 'straight' && s.pieces.push({ label: `${p.weld!.code}-${x.number}`, length: x.length })
+    else s.pieces.push({ label: p.name, length: p.plan.cut })
   }
   return {
+    layouts,
+    buy,
     parts,
     groups,
     joints,
     crossings,
     stock: [...stock.values()]
+      .filter((s) => s.pieces.length)
       .sort((x, y) => y.od - x.od || (y.wall ?? 0) - (x.wall ?? 0))
       .map((s) => ({
         od: s.od,

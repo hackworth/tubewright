@@ -1,12 +1,14 @@
 import { nearestBendClock } from '../core/bending'
 import { ENDS, type EndId } from '../core/cope'
 import { checkText, degrees, girth, length, section, size, type Units, weight } from '../core/format'
-import { at, nodes } from '../core/path'
+import { along, at, nodes } from '../core/path'
 import type { Derived, Group, Part, Settings } from '../core/project'
 import type { Die } from '../core/tooling'
 import { add, cross, dot, mul, sub, unit, type V3 } from '../core/vec'
 import { fitText, type Page, Pen, type Pt, wrap } from './drawing'
 import { wrapAcross, wrapCurve } from './flat'
+import { band, cutRow, drawLayout, kindName } from './layout'
+import { insideArc, type Layout, outsideArc, pieceSpots } from '../core/weld'
 
 const PAPER = { letter: [215.9, 279.4], a4: [210, 297] } as const
 const MARGIN = 12
@@ -106,6 +108,24 @@ function picture(pen: Pen, part: Part, x: number, y: number, w: number, h: numbe
   }
   label(pts[0]!, pts[1]!, 'A')
   label(pts[pts.length - 1]!, pts[pts.length - 2]!, 'B')
+  if (part.weld) {
+    const flatten = (q: V3): Pt => map([dot(q, v.x), -dot(q, v.y)])
+    for (const s of part.weld.welds) {
+      const f = along(part.segs, s)
+      const [a, b] = [flatten(f.p), flatten(add(f.p, f.d))]
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      const [nx, ny] = [(-(b[1] - a[1]) / l) * (thick / 2 + 1), ((b[0] - a[0]) / l) * (thick / 2 + 1)]
+      pen.line(a[0] - nx, a[1] - ny, a[0] + nx, a[1] + ny, { width: 0.6 })
+    }
+    for (const q of pieceSpots(part.segs, part.weld, part.a.profile.max)) {
+      const here = flatten(q.p)
+      const out = q.out ? flatten(add(q.p, q.out)) : undefined
+      const flatOut = out && Math.hypot(out[0] - here[0], out[1] - here[1]) > 0.25 * k
+      const next = flatten(add(q.p, q.d))
+      label(here, flatOut ? [2 * here[0] - out[0], 2 * here[1] - out[1]] : [here[0] + (next[1] - here[1]), here[1] - (next[0] - here[0])], `${q.number}`)
+    }
+    return
+  }
   // Bend numbers go on the outside of each corner.
   const corners = nodes(part.path).map((p) => map([dot(p, v.x), -dot(p, v.y)]))
   for (let i = 1; i < corners.length - 1; i++) {
@@ -139,6 +159,7 @@ export function markNote(die: Die, u: Units): string {
 
 function bendSheet(c: Ctx, group: Group): Page {
   const { part } = group
+  const welding = c.settings.method === 'weld' && part.path.bends.length > 0
   const u: Units = c.settings
   const [width, height] = PAPER[c.settings.paper]
   const pen = new Pen()
@@ -151,8 +172,10 @@ function bendSheet(c: Ctx, group: Group): Page {
   let y = 30
   const facts: [string, string][] = [
     ['Tube', section(part.od, part.wall, u)],
-    ['Cut length', length(part.plan.cut, u)],
-    ...(part.plan.steps.length
+    [welding ? 'Finished length' : 'Cut length', length(part.plan.cut, u)],
+    ...(welding
+      ? ([['Pieces', `${part.weld?.pieces.length ?? '-'}`], ['Welds', `${part.weld?.welds.length ?? '-'}`]] as [string, string][])
+      : part.plan.steps.length
       ? ([
           several ? ['Dies', `${dies.length}, see below`] : ['Die', dies[0]?.name ?? 'No match'],
           ['Finished length', length(part.plan.finished, u)],
@@ -179,7 +202,8 @@ function bendSheet(c: Ctx, group: Group): Page {
   picture(pen, part, MARGIN, y, inner, picH)
   y += picH + 4
 
-  if (part.plan.steps.length && !part.dies) {
+  if (welding) y = weldTable(c, group, pen, y, inner)
+  else if (part.plan.steps.length && !part.dies) {
     pen.text(MARGIN, y, part.radii.some((g) => g.die) ? 'No bend instructions, because there is no die for some of these bends.' : 'No bend instructions, because no die matches this tube.', 3.8, { bold: true })
     y += 4
   } else if (part.plan.steps.length) {
@@ -264,6 +288,132 @@ function bendSheet(c: Ctx, group: Group): Page {
       }
   }
   return { title: part.name, width, height, items: pen.items }
+}
+
+/** The pieces of a welded tube in order, and how far to turn each one. */
+function weldTable(c: Ctx, group: Group, pen: Pen, y: number, inner: number): number {
+  const { part } = group
+  const u: Units = c.settings
+  if (!part.weld) {
+    pen.text(MARGIN, y, 'No cutting plan, because some of these bends are not on your list.', 3.8, { bold: true })
+    return y + 4
+  }
+  const plans = group.ids.map((id) => c.derived.parts.get(id)!.weld!)
+  pen.text(MARGIN, y, `Pieces are marked ${list(plans.map((p) => p.code))}, then the number below. Start at end A.`, 3.4, { bold: true })
+  y += 4
+  const cols = [0, 0.09, 0.28, 0.42, 0.53, 0.67, 0.85].map((f) => MARGIN + inner * f)
+  const head = ['Piece', 'Cut from', 'Straight, A side', 'Bend', 'Straight, B side', 'Turn', 'Around the tube']
+  head.forEach((h, i) => pen.text(cols[i]!, y + 4, h, 2.9, { gray: 0.4 }))
+  y += 6
+  pen.line(MARGIN, y, MARGIN + inner, y, { width: 0.3 })
+  let bends = 0
+  part.weld.pieces.forEach((p, i) => {
+    y += 7
+    const bend = p.kind === 'bend'
+    const none = Math.abs(p.turn) < 0.05
+    const from = [...new Set(plans.map((q) => q.pieces[i]?.layout))].join(', ')
+    const cells = [
+      `${p.number}`,
+      bend ? `Bend layout ${from}` : 'Straight tube',
+      p.before ? length(p.before, u) : '-',
+      bend ? degrees(p.angle) : '-',
+      p.after ? length(p.after, u) : '-',
+      !bend ? '-' : none ? (bends ? 'No turn' : 'Start') : `${degrees(Math.abs(p.turn))} ${p.turn > 0 ? 'clockwise' : 'counter-cw'}`,
+      !bend || none ? '-' : girth((Math.PI * part.od * Math.abs(p.turn)) / 360, u),
+    ]
+    if (bend) bends++
+    cells.forEach((t, k) => pen.text(cols[k]!, y, t, k === 5 ? 4 : 3.6, { bold: k === 0 || k === 5 }))
+    pen.line(MARGIN, y + 2.2, MARGIN + inner, y + 2.2, { width: 0.12, gray: 0.6 })
+  })
+  y += 7
+  for (const l of wrap(
+    'Mark a line along the back of every bend, which is the outside of the curve. Each turn is how far that line sits round from the back of the bend before, looking down the tube from end A. "Around the tube" is the same turn measured on the outside with a tape. Carry the line along any straight piece in between. Before you take a joint apart to weld it, put three marks across it so it goes back the same way.',
+    2.9,
+    inner,
+  ))
+    pen.text(MARGIN, (y += 3.8), l, 2.9, { gray: 0.3 })
+  return y + 5
+}
+
+// ---- cutting bought bends --------------------------------------------------------------------------------------------
+
+/** Center a drawing in a box, at a set scale or as big as it will go. */
+function place(pts: Pt[], x: number, y: number, w: number, h: number, scale?: number): { k: number; map: (p: Pt) => Pt } {
+  const xs = pts.map((p) => p[0])
+  const ys = pts.map((p) => p[1])
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const k = scale ?? Math.min(w / (x1 - x0), h / (y1 - y0))
+  return { k, map: (p) => [x + w / 2 + (p[0] - (x0 + x1) / 2) * k, y + h / 2 + (p[1] - (y0 + y1) / 2) * k] }
+}
+const legsShown = (l: Layout, most: number): [number, number] => [
+  Math.min(l.kind.legs[0], most, Math.max(...l.cuts.map((c) => c.legStart)) + 12),
+  Math.min(l.kind.legs[1], most, Math.max(...l.cuts.map((c) => c.legEnd)) + 12),
+]
+
+interface Sheet {
+  /** The angles it covers. */
+  part: [number, number]
+  width: number
+  height: number
+  legs: [number, number]
+}
+/** The paper to draw a bend on at true size: one sheet, or two that meet at the middle of the bend. */
+function sheetsFor(c: Ctx, l: Layout): Sheet[] | undefined {
+  const paper = PAPER[c.settings.paper]
+  const { kind } = l
+  const fit = (part: [number, number]): Sheet | undefined => {
+    // Show as much leg as there is room for. A longer one is cut by measuring.
+    for (let most = 160; most >= 15; most -= 5)
+      for (const [width, height] of [[paper[0], paper[1]], [paper[1], paper[0]]] as const) {
+        const legs = legsShown(l, most)
+        const pts = band(kind, ...part, part[0] <= 0 ? legs[0] : 0, part[1] >= kind.angle ? legs[1] : 0)
+        const span = (i: 0 | 1): number => Math.max(...pts.map((p) => p[i])) - Math.min(...pts.map((p) => p[i]))
+        if (span(0) <= width - 14 && span(1) <= height - 74) return { part, width, height, legs }
+      }
+    return undefined
+  }
+  const whole = fit([0, kind.angle])
+  if (whole) return [whole]
+  const [a, b] = [fit([0, kind.angle / 2]), fit([kind.angle / 2, kind.angle])]
+  return a && b && [a, b]
+}
+
+/** True-size pictures to lay a bend on. */
+function layoutPages(c: Ctx): Page[] {
+  const u: Units = c.settings
+  const pages: Page[] = []
+  c.derived.layouts.forEach((l, n) => {
+    const { kind } = l
+    const sheets = sheetsFor(c, l) ?? []
+    const whole = sheets.length === 1
+    sheets.forEach((f, i) => {
+      const { part } = f
+      const pen = new Pen()
+      const title = `Bend layout ${n + 1}${whole ? '' : `, ${i ? 'second' : 'first'} half`}, true size`
+      pen.text(MARGIN, 14, title, 5, { bold: true })
+      pen.text(f.width - MARGIN, 14, fitText(c.project, 3.2, 60), 3.2, { align: 'right', gray: 0.35 })
+      const long = l.cuts.flatMap((x) => [x.legStart > f.legs[0] && part[0] <= 0 ? x.legStart : 0, x.legEnd > f.legs[1] && part[1] >= kind.angle ? x.legEnd : 0]).filter(Boolean)
+      const words = [
+        `${section(kind.od, kind.wall, u)}, ${size(kind.clr, u)} CLR ${kindName(kind, u)}. Cut ${l.count} like this.`,
+        'Lay the bend on the drawing and carry each heavy line on to the tube. Cut square to the tube, on the gray side of the line. The dashed lines are where the bend starts and stops.',
+        ...(long.length ? [`Too long to show: cut the leg ${list(long.map((x) => length(x, u)))} from the dashed line.`] : []),
+        ...(whole ? [] : ['Fold one sheet on the dotted line and match it up with the other.']),
+      ]
+      let y = 15.5
+      for (const t of words) for (const s of wrap(t, 3, f.width - 2 * MARGIN)) pen.text(MARGIN, (y += 4), s, 3)
+      const pts = band(kind, ...part, part[0] <= 0 ? f.legs[0] : 0, part[1] >= kind.angle ? f.legs[1] : 0)
+      const top = Math.max(y + 5, 36)
+      const { map } = place(pts, 7, top, f.width - 14, f.height - top - 20, 1)
+      drawLayout(pen, l, map, 1, { text: 4.2, legs: f.legs, part })
+      if (!whole) {
+        const mid = band(kind, kind.angle / 2 - 1e-9, kind.angle / 2)
+        pen.poly([map(mid[0]!), map(mid[mid.length - 1]!)], { width: 0.35, dash: [0.4, 1.2] })
+      }
+      scaleBar(pen, f.height)
+      pages.push({ title, width: f.width, height: f.height, items: pen.items })
+    })
+  })
+  return pages
 }
 
 // ---- wrap templates --------------------------------------------------------------------------------------------------
@@ -440,8 +590,24 @@ function cutList(c: Ctx, groups: Group[]): Page[] {
     }
     y += 3
   }
+  const welding = c.settings.method === 'weld'
+  if (welding && c.derived.buy.length) {
+    pen.text(MARGIN, y, 'Buy', 4.2, { bold: true })
+    y += 1
+    for (const b of c.derived.buy) {
+      room(7)
+      pen.text(MARGIN, (y += 5.4), `${b.count} ×`, 3.8, { bold: true })
+      pen.text(MARGIN + 13, y, `${section(b.kind.od, b.kind.wall, u)}, ${size(b.kind.clr, u)} CLR ${kindName(b.kind, u)}`, 3.8)
+    }
+    for (const s of c.derived.stock) {
+      room(7)
+      pen.text(MARGIN, (y += 5.4), `${s.bars.length} ×`, 3.8, { bold: true })
+      pen.text(MARGIN + 13, y, `${section(s.od, s.wall, u)} straight tube, ${length(c.settings.stock, u)} long. ${length(s.total, u)} is used.`, 3.8)
+    }
+    y += 11
+  }
   const cols = [0, 0.38, 0.45, 0.63, 0.79, 0.88].map((f) => MARGIN + inner * f)
-  const head = ['Part', 'Qty', 'Tube', 'Cut length', 'Bends', 'Notches']
+  const head = ['Part', 'Qty', 'Tube', welding ? 'Length' : 'Cut length', welding ? 'Pieces' : 'Bends', 'Notches']
   head.forEach((h, i) => pen.text(cols[i]!, y, h, 2.9, { gray: 0.4 }))
   y += 2
   pen.line(MARGIN, y, width - MARGIN, y, { width: 0.3 })
@@ -455,13 +621,40 @@ function cutList(c: Ctx, groups: Group[]): Page[] {
       `${g.ids.length}`,
       section(p.od, p.wall, u),
       length(p.plan.cut, u),
-      `${p.plan.steps.length || '-'}`,
+      `${welding ? (p.weld?.pieces.length ?? '-') : p.plan.steps.length || '-'}`,
       `${notches || '-'}`,
     ]
     cells.forEach((t, i) => pen.text(cols[i]!, y, t, 3.4, { bold: i === 0 || i === 3 }))
     pen.line(MARGIN, y + 1.8, width - MARGIN, y + 1.8, { width: 0.1, gray: 0.65 })
   }
   y += 10
+  c.derived.layouts.forEach((l, n) => {
+    const rows = l.cuts.map((_, i) => cutRow(l, i, u, outsideArc, insideArc))
+    const names = rows.map((row) => wrap(row[0]!, 3.3, 26))
+    const tall = Math.max(38, 17 + names.reduce((t, x) => t + 1.6 + x.length * 4.2, 0))
+    room(tall + 4)
+    pen.text(MARGIN, y, `Bend layout ${n + 1}`, 4.2, { bold: true })
+    pen.text(MARGIN + 32, y, `Cut ${l.count} like this. ${size(l.kind.od, u)}, ${size(l.kind.clr, u)} CLR ${kindName(l.kind, u)}. ${l.left < 1 ? 'Nothing left over.' : `${degrees(l.left, 0)} of bend left over.`}${sheetsFor(c, l) ? '' : ' Too big to print at true size.'}`, 3.2)
+    const legs = legsShown(l, Infinity)
+    const { k, map } = place(band(l.kind, 0, l.kind.angle, ...legs), MARGIN, y + 4.5, 44, 32.5)
+    drawLayout(pen, l, map, k, { text: 2.5, legs })
+    const at = [50, 78, 100, 126, 160].map((x) => MARGIN + x)
+    let row = y + 7
+    ;['Piece', 'Leg to keep', 'Angle', 'Along the outside', 'Along the inside'].forEach((h, i) => pen.text(at[i]!, row, h, 2.7, { gray: 0.4 }))
+    pen.line(at[0]!, row + 1.8, width - MARGIN, row + 1.8, { width: 0.2 })
+    rows.forEach((cells, i) => {
+      row += 5.6
+      cells.slice(1).forEach((t, q) => pen.text(at[q + 1]!, row, t, 3.3))
+      names[i]!.forEach((t, q) => pen.text(at[0]!, row + q * 4.2, t, 3.3, { bold: true }))
+      row += (names[i]!.length - 1) * 4.2
+    })
+    y += tall + 6
+  })
+  if (c.derived.layouts.length) {
+    room(18)
+    for (const l of wrap('Angles and tape distances start where the bend starts, at the left of each picture. A leg is measured from there or from where the bend stops, away from the bend. Cut every end square to the tube. The gaps between pieces allow for the saw and for dressing the faces flat.', 2.9, inner)) pen.text(MARGIN, (y += 3.8), l, 2.9, { gray: 0.3 })
+    y += 9
+  }
   for (const s of c.derived.stock) {
     room(24)
     pen.text(MARGIN, y, section(s.od, s.wall, u), 4.2, { bold: true })
@@ -503,9 +696,11 @@ export type Section = 'cutlist' | 'bends' | 'templates'
 
 /** Every page of the shop packet, in order. */
 export function packet(c: Ctx, groups: Group[], sections: Section[] = ['cutlist', 'bends', 'templates']): Page[] {
+  // A bend is shared between tubes, so its layout belongs to the job and not to any one part.
+  const whole = groups.length === c.derived.groups.length
   return [
     ...(sections.includes('cutlist') ? cutList(c, groups) : []),
     ...(sections.includes('bends') ? groups.map((g) => bendSheet(c, g)) : []),
-    ...(sections.includes('templates') ? templatePages(c, groups) : []),
+    ...(sections.includes('templates') ? [...(whole ? layoutPages(c) : []), ...templatePages(c, groups)] : []),
   ]
 }

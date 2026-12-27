@@ -39,7 +39,9 @@ function spine(nodes, radii) {
     const q = add(nodes[i], d2, t)
     const toCenter = unit(sub(d2, d1))
     const mid = add(nodes[i], toCenter, clr / Math.cos(angle / 2) - clr)
-    edges.push(r.makeLine(at, p), r.makeThreePointArc(p, mid, q))
+    // Bends that touch have no straight between them.
+    if (len(sub(p, at)) > 1e-4) edges.push(r.makeLine(at, p))
+    edges.push(r.makeThreePointArc(p, mid, q))
     at = q
   }
   edges.push(r.makeLine(at, nodes[nodes.length - 1]))
@@ -112,6 +114,32 @@ mkdirSync(join(root, 'test/fixtures'), { recursive: true })
     // Three tubes meet at a free corner with nothing running through it.
     member('Cross tube', [-20, 0, 24], [-20, 20, 24], brace),
   ], 'inch')
+}
+
+// ---- demo: a header for a small four, in inches, to be made from bought U-bends -----------------------------------------
+{
+  const primary = { od: 1.625, wall: 0.065, clr: 2.5 }
+  // The two sides are mirror images about the middle of the head.
+  const middle = 6.6
+  const side = (s) => (p) => [middle + (p[0] - middle) * s, p[1], p[2]]
+  const outer = [[0, 0, 0], [0, 3.4, 0], [5.725, 5, -10.5], [5.725, 5, -20]]
+  const inner = [[4.4, 0, 0], [4.4, 5.6, 0], [2.9, 7.6, -5.5], [5.725, 6.75, -11.5], [5.725, 6.75, -20]]
+  await save('public/demo-header.step', [
+    { name: 'Primary 1', shape: tube(outer, primary) },
+    { name: 'Primary 2', shape: tube(inner, primary) },
+    { name: 'Primary 3', shape: tube(inner.map(side(-1)), primary) },
+    { name: 'Primary 4', shape: tube(outer.map(side(-1)), primary) },
+    { name: 'Head flange', shape: r.makeBaseBox(16.4, 0.375, 2.6).translate(middle, 0, -1.3) },
+  ], 'inch')
+}
+
+// ---- bends that touch, with no straight between them ---------------------------------------------------------------------
+{
+  // Corner to corner is exactly the two setbacks, so the arcs meet.
+  const back = (deg) => 63.5 * Math.tan((deg * Math.PI) / 360)
+  const [a, b, c] = [[0, 0, 0], [100, 0, 0], [100, back(90) + back(60), 0]]
+  const out = [Math.cos(Math.PI / 6) * 0.6, 0.5, Math.cos(Math.PI / 6) * 0.8]
+  await save('test/fixtures/touching.step', [{ name: 'Touching', shape: tube([a, b, c, add(c, out, 200)], { od: 41.275, wall: 1.651, clr: 63.5 }) }])
 }
 
 // ---- a tube bent in three planes ---------------------------------------------------------------------------------------

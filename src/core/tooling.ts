@@ -1,4 +1,5 @@
 import { inchName } from './format'
+import type { BoughtBend } from './weld'
 import { DEG } from './vec'
 
 /** One measured test bend: what the bender read, and what the tube actually came out at. Degrees. */
@@ -54,6 +55,8 @@ export interface Bender {
 export interface Tooling {
   benders: Bender[]
   activeId: string
+  /** Bends that can be bought ready-made, for tubes welded up from pieces. Left out, it is the standard list. */
+  bends?: BoughtBend[]
 }
 
 export const activeBender = (t: Tooling): Bender | undefined => t.benders.find((b) => b.id === t.activeId) ?? t.benders[0]
@@ -100,7 +103,7 @@ export function tidyTooling(t: Tooling): Tooling {
   const named = t.benders.map((b) => (untouched(b) ? { ...b, name: 'Example' } : b))
   const kept = named.filter((b) => b.dies.length || b.name !== 'New bender')
   const benders = kept.length ? kept : starterTooling().benders
-  return { benders, activeId: benders.some((b) => b.id === t.activeId) ? t.activeId : benders[0]!.id }
+  return { ...t, benders, activeId: benders.some((b) => b.id === t.activeId) ? t.activeId : benders[0]!.id }
 }
 
 /** What to bend to so the tube relaxes to `angle`. Straight lines between the test bends, starting at zero. */
@@ -148,7 +151,7 @@ export function stretchFromTest(input: {
 
 const SAME_OD = 0.3 // mm
 
-export const fits = (die: Die, od: number): boolean => Math.abs(die.od - od) <= SAME_OD
+export const fits = (die: { od: number }, od: number): boolean => Math.abs(die.od - od) <= SAME_OD
 
 /**
  * How far a drawn radius may be from a die's and still count as that die. An arc comes out of CAD exactly as drawn, so

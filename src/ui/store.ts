@@ -30,7 +30,7 @@ interface State {
   error?: string
   /** Joint being looked at, pulled apart in the 3D view. */
   joint?: string
-  dialog?: 'tooling' | 'export' | 'settings'
+  dialog?: 'tooling' | 'bends' | 'export' | 'settings'
   /** Die to have open when the tooling dialog appears. */
   editDie?: string
   ready: boolean
@@ -39,7 +39,7 @@ interface State {
   show: (dialog?: State['dialog'], editDie?: string) => void
   dismiss: () => void
   open: (file: File) => Promise<void>
-  openDemo: () => Promise<void>
+  openDemo: (which: 'cage' | 'header') => Promise<void>
   /** Look at a joint, or stop. */
   lookAt: (joint?: string) => void
   /** Set the order tubes are notched in at a joint. Without `ends`, go back to automatic. */
@@ -174,9 +174,10 @@ export const useApp = create<State>((set, get) => {
       }
       await start(file.name, await file.arrayBuffer())
     },
-    async openDemo() {
-      const r = await fetch('./demo-cage.step')
-      await start('Demo cage.step', await r.arrayBuffer())
+    async openDemo(which) {
+      const r = await fetch(`./demo-${which}.step`)
+      update({ settings: { ...get().settings, method: which === 'header' ? 'weld' : 'bend' } })
+      await start(`Demo ${which}.step`, await r.arrayBuffer())
     },
     lookAt: (joint) => set({ joint }),
     setOrder(joint, ends) {

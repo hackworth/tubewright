@@ -1,6 +1,6 @@
 # Tubewright
 
-Turn a STEP file into bend sheets, notch templates and a cut list for round tube.
+Turn a STEP file into bend sheets, notch templates and a cut list for round tube, or into a list of U-bends to buy and how to cut them.
 
 **Use it now: [tubewright.jordanhackworth.workers.dev](https://tubewright.jordanhackworth.workers.dev)**
 
@@ -35,6 +35,17 @@ It runs entirely in the browser. Files are read on your computer and never uploa
 - Notches to several tubes at once, to bends, off center, and with a weld gap.
 - Needs no notches in CAD. Draw plain tubes that run into each other and it works the notches out. If the model already has notches, you can keep them or have them worked out again.
 - Works out the cut for a square-to-the-wall process (plasma, laser, grinder) or for a hole saw.
+
+**Makes headers from bought bends**
+- For exhaust headers and anything else welded up from ready-made mandrel bends. Switch the job to **Weld from bought bends**.
+- Breaks each tube into pieces and works out how few U-bends they all come from, with room for the saw and for dressing the cuts.
+- Shows how to cut each bend: angle, distance along the outside and inside, and how much leg to keep. The picture also prints at true size to lay the bend on.
+- Gives a weld-up sheet for each tube, with how far to turn every piece from the one before.
+- Keeps straights on the bends to save welds, or cuts them from straight tube to save bends, and shows what each choice costs.
+- Only uses bends on your list, with the tube size and centerline radius that was drawn. The list starts with common 16 gauge U-bends, and takes J-bends, 90s and 45s.
+- Compares tube lengths, for equal-length primaries.
+
+![A header in Tubewright, broken down into pieces of U-bend](docs/header.png)
 
 **Gives you**
 - A PDF with a cut list, a sheet per part, and true-size wrap templates to tape round the tube
@@ -78,6 +89,8 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 
 ## Limits
 
+- For welded tubes, draw each one as a single body from flange to collector. Tubes drawn as separate segments are cut correctly, but nothing says how to turn one against the next.
+- The starting list of U-bends is what [JMD Tubes](https://www.jmdtubes.com) had on December 26, 2026. It gives their legs as about 6 inches, and other sellers' can be shorter, so measure before you count on a long one.
 - Round tube only. Square and rectangular tube are not recognised.
 - It does not check whether a part-bent tube will hit the bender or the floor.
 - Tube sizes, radii, angles and wall limits in the die lists come from the makers. Rogue Fabrication also publishes its bend offsets, which set the marks and clamp lengths. JD2 and Pro-Tools do not, so theirs are estimates, as are all tail lengths and the starter dies. Every die is marked "Not tested" until you make a test bend.
@@ -94,6 +107,7 @@ Pushes to `main` also publish the site to Cloudflare Workers, set up in `wrangle
 | `src/core/path.ts` | Centerlines as straights and bends |
 | `src/core/joints.ts`, `cope.ts` | Which ends meet, and the shape of each cut |
 | `src/core/bending.ts`, `tooling.ts` | Bend plans, checks and dies |
+| `src/core/weld.ts` | Cutting tubes into pieces and fitting them on to bought bends |
 | `src/core/library.ts`, `library.json` | Makers' die lists, and where each number came from |
 | `src/core/project.ts` | Turns the model and your choices into finished parts |
 | `src/out` | Sheets, PDF, SVG, DXF, CSV and ZIP |

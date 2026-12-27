@@ -1,5 +1,5 @@
 import { cutPoint, type EndId, STEPS } from '../core/cope'
-import { at, radial } from '../core/path'
+import { along, at, radial } from '../core/path'
 import type { Part } from '../core/project'
 import { DEG, mad, mul, type V3 } from '../core/vec'
 
@@ -91,4 +91,9 @@ export function referenceLine(part: Part): V3[] {
       }
   out.push(cutPoint(part.b.frame, r, 0, part.b.profile.t[0]!))
   return out
+}
+/** A ring round the tube where two pieces are welded, at a distance from end A. */
+export function weldLine(part: Part, s: number): V3[] {
+  const f = along(part.segs, s)
+  return Array.from({ length: 49 }, (_, i) => mad(f.p, radial(f.d, f.u, (i / 48) * 2 * Math.PI), part.od / 2 + 0.2))
 }

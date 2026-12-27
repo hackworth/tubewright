@@ -12,6 +12,7 @@ import { describeEnd, packet } from '../out/sheets'
 import { safeName } from '../out/bundle'
 import { Choice, LengthInput, Row, TextInput } from './inputs'
 import { download, useApp } from './store'
+import { BendsToBuy, Pieces } from './Weld'
 
 export function Inspector(): React.JSX.Element {
   const derived = useApp((s) => s.derived)!
@@ -40,21 +41,33 @@ function Overview(): React.JSX.Element {
   const making = [...derived.parts.values()].filter((p) => !p.skipped)
   const mass = making.reduce((n, p) => n + p.mass, 0)
   const bends = making.reduce((n, p) => n + p.plan.steps.length, 0)
+  const welding = settings.method === 'weld'
+  const pieces = making.reduce((n, p) => n + (p.weld?.pieces.length ?? 0), 0)
+  const welds = making.reduce((n, p) => n + (p.weld?.welds.length ?? 0), 0)
   return (
     <aside className="inspector">
       <h2>Whole job</h2>
+      <Choice
+        label="How bent tubes are made"
+        value={settings.method}
+        onChange={(method) => setSettings({ method })}
+        options={[
+          { value: 'bend', label: 'Bend them here' },
+          { value: 'weld', label: 'Weld from bought bends' },
+        ]}
+      />
       <dl className="facts">
         <div>
           <dt>Tubes</dt>
           <dd>{making.length}</dd>
         </div>
         <div>
-          <dt>Different parts</dt>
-          <dd>{derived.groups.length}</dd>
+          <dt>{welding ? 'Pieces' : 'Different parts'}</dt>
+          <dd>{welding ? pieces : derived.groups.length}</dd>
         </div>
         <div>
-          <dt>Bends</dt>
-          <dd>{bends}</dd>
+          <dt>{welding ? 'Butt welds' : 'Bends'}</dt>
+          <dd>{welding ? welds : bends}</dd>
         </div>
         <div>
           <dt>Steel weight</dt>
@@ -62,7 +75,10 @@ function Overview(): React.JSX.Element {
         </div>
       </dl>
 
-      <h3>Stock to buy</h3>
+      {welding && <BendsToBuy />}
+
+      <h3>{welding ? 'Straight tube to buy' : 'Stock to buy'}</h3>
+      {!derived.stock.length && <p className="note">None. Every straight comes off a bend.</p>}
       <ul className="stock">
         {derived.stock.map((s) => (
           <li key={`${s.od}|${s.wall}`}>
@@ -169,6 +185,7 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
   const { plan } = part
   const bender = activeBender(tooling)
   const several = part.radii.length > 1
+  const welding = settings.method === 'weld' && part.path.bends.length > 0
   const own = { ...group, part }
   const file = safeName(part.name)
   const ctx = { project: project.name, settings, derived }
@@ -188,7 +205,7 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
       <TextInput className="title" label="Part name" value={part.name} onChange={(name) => setTube(part.id, { name })} />
       <dl className="facts">
         <div className="lead">
-          <dt>Cut length</dt>
+          <dt>{welding ? 'Length' : 'Cut length'}</dt>
           <dd>{length(plan.cut, settings)}</dd>
         </div>
         <div>
@@ -213,7 +230,8 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
         </ul>
       )}
 
-      {plan.steps.length > 0 && (
+      {welding && <Pieces part={part} />}
+      {!welding && plan.steps.length > 0 && (
         <section>
           <h3>Bends</h3>
           {part.radii.map((g) => (
@@ -293,7 +311,7 @@ function PartPanel({ part }: { part: Part }): React.JSX.Element {
       <section className="downloads">
         <h3>This part only</h3>
         <button onClick={() => void save()}>Sheet and templates (PDF)</button>
-        <button onClick={() => download(`${file} flat.dxf`, tubeDxf(part, settings), 'application/dxf')}>Whole tube, flat (DXF)</button>
+        {!welding && <button onClick={() => download(`${file} flat.dxf`, tubeDxf(part, settings), 'application/dxf')}>Whole tube, flat (DXF)</button>}
         <button onClick={() => download(`${file}.csv`, partCsv(part, settings), 'text/csv')}>Numbers (CSV)</button>
         <button className="quiet" onClick={() => setTube(part.id, { skip: true })}>
           Leave this tube out of the job

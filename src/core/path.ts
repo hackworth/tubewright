@@ -75,6 +75,12 @@ export function at(seg: Seg, s: number): { p: V3; d: V3; u: V3 } {
   return { p: add(seg.c, rot(sub(seg.p, seg.c), seg.k, a)), d: rot(seg.d, seg.k, a), u: rot(seg.u, seg.k, a) }
 }
 
+/** The same, at a distance from end A. Runs straight on past either end. */
+export function along(segs: Seg[], s: number): { p: V3; d: V3; u: V3; seg: Seg } {
+  const seg = segs.find((x) => s <= x.s0 + x.len) ?? segs[segs.length - 1]!
+  return { ...at(seg, s - seg.s0), seg }
+}
+
 export function endFrame(segs: Seg[]): { p: V3; d: V3; u: V3 } {
   const last = segs[segs.length - 1]!
   return at(last, last.len)
