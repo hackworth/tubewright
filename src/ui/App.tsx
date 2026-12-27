@@ -135,8 +135,7 @@ function Welcome({ onOpen }: { onOpen: () => void }): React.JSX.Element {
           <button className="primary" onClick={onOpen}>
             Open a STEP file
           </button>
-          <button onClick={() => void openDemo('cage')}>Try the demo cage</button>
-          <button onClick={() => void openDemo('joint')}>Try a crowded joint</button>
+          <button onClick={() => void openDemo()}>Try the demo cage</button>
         </div>
         <p className="muted">Your files are read in this browser and never uploaded.</p>
       </div>

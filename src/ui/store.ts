@@ -39,7 +39,7 @@ interface State {
   show: (dialog?: State['dialog'], editDie?: string) => void
   dismiss: () => void
   open: (file: File) => Promise<void>
-  openDemo: (which: 'cage' | 'joint') => Promise<void>
+  openDemo: () => Promise<void>
   /** Look at a joint, or stop. */
   lookAt: (joint?: string) => void
   /** Set the order tubes are notched in at a joint. Without `ends`, go back to automatic. */
@@ -174,9 +174,9 @@ export const useApp = create<State>((set, get) => {
       }
       await start(file.name, await file.arrayBuffer())
     },
-    async openDemo(which) {
-      const r = await fetch(`./demo-${which}.step`)
-      await start(`Demo ${which}.step`, await r.arrayBuffer())
+    async openDemo() {
+      const r = await fetch('./demo-cage.step')
+      await start('Demo cage.step', await r.arrayBuffer())
     },
     lookAt: (joint) => set({ joint }),
     setOrder(joint, ends) {

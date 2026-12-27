@@ -95,13 +95,13 @@ mkdirSync(join(root, 'test/fixtures'), { recursive: true })
   await save('public/demo-cage.step', shapes, 'inch')
 }
 
-// ---- demo: joints where several tubes land on the same spot, in inches --------------------------------------------------
+// ---- joints where several tubes land on the same spot, in inches --------------------------------------------------
 {
   const chord = { od: 1.75, wall: 0.12 }
   const brace = { od: 1.5, wall: 0.095 }
   const light = { od: 1.25, wall: 0.065 }
   const member = (name, a, b, size) => ({ name, shape: tube([a, b], size) })
-  await save('public/demo-joint.step', [
+  await save('test/fixtures/crowded-joint.step', [
     member('Chord', [-30, 0, 0], [30, 0, 0], chord),
     // Four tubes meet at one point on the chord.
     member('Post', [0, 0, 0], [0, 0, 24], brace),

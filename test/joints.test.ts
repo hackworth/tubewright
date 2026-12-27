@@ -6,7 +6,7 @@ import { starterTooling } from '../src/core/tooling'
 import { DEG, dot, sub } from '../src/core/vec'
 import { load } from './helpers'
 
-const { tubes } = load('public/demo-joint.step')
+const { tubes } = load('test/fixtures/crowded-joint.step')
 const run = (per: Record<string, TubeSetting> = {}) => derive(tubes, per, defaultSettings(), starterTooling())
 const auto = run()
 const id = (n: string): string => tubes.find((t) => t.name === n)!.id
